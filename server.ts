@@ -2353,12 +2353,12 @@ function resolveProtoOrigin(req: express.Request): string {
   return DEFAULT_PROTO_ORIGIN;
 }
 
-app.use(PROXY_PREFIXES, async (req, res) => {
+async function proxyProtoAsset(req: express.Request, res: express.Response) {
   const targetOrigin = resolveProtoOrigin(req);
   const query = new URLSearchParams(req.query as Record<string, string>);
   query.delete('origin');
   const qs = query.toString();
-  const targetUrl = `${targetOrigin}${req.baseUrl}${req.path === '/' ? '' : req.path}${qs ? `?${qs}` : ''}`;
+  const targetUrl = `${targetOrigin}${req.baseUrl}${req.path === '/' && req.baseUrl ? '' : req.path}${qs ? `?${qs}` : ''}`;
   try {
     const upstreamRes = await fetch(targetUrl, {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
@@ -2375,7 +2375,21 @@ app.use(PROXY_PREFIXES, async (req, res) => {
   } catch (err: any) {
     res.status(502).json({ error: 'Proxy asset failure', message: err.message, targetUrl });
   }
-});
+}
+app.use(PROXY_PREFIXES, proxyProtoAsset);
+
+// Protótipos publicados com outro empacotador (ex.: Vite → /assets/index-xxx.js, /logo.svg)
+// pedem arquivos em caminhos que este app não tem. Se o arquivo não existe aqui, não é
+// navegação de página e há um protótipo carregado (cookie), buscamos no site do protótipo.
+function isProtoAssetRequest(req: express.Request): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (req.path.startsWith('/api/') || req.path.startsWith('/sdk/')) return false;
+  if (!readCookie(req, 'uxlab_proto')) return false;
+  const dest = String(req.get('sec-fetch-dest') || '');
+  if (dest) return !['document', 'iframe', 'frame', 'embed', 'object'].includes(dest);
+  const accept = String(req.get('accept') || '');
+  return !accept.includes('text/html');
+}
 
 // Carrega o HTML real do protótipo e injeta o SDK de telemetria/mapeamento
 app.get('/api/prototype-runtime', async (req, res) => {
@@ -2524,10 +2538,12 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa'
     });
+    app.use((req, res, next) => (isProtoAssetRequest(req) && /^\/assets\//.test(req.path) ? proxyProtoAsset(req, res) : next()));
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
+    app.use((req, res, next) => (isProtoAssetRequest(req) ? proxyProtoAsset(req, res) : next()));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
