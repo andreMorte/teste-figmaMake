@@ -2392,8 +2392,21 @@ function isProtoAssetRequest(req: express.Request): boolean {
 }
 
 // Carrega o HTML real do protótipo e injeta o SDK de telemetria/mapeamento
-app.get('/api/prototype-runtime', async (req, res) => {
-  const rawUrl = (req.query.url as string) || DEFAULT_PROTO_ORIGIN;
+app.get('/api/prototype-runtime', (req, res) => serveProtoPage(req, res, (req.query.url as string) || DEFAULT_PROTO_ORIGIN, false));
+
+// O protótipo navegou para outra página dentro do iframe (ex.: /prototipo/index.html).
+// Servimos a página do site do protótipo com o SDK, em vez da tela do UX Test Lab.
+function isProtoPageRequest(req: express.Request): boolean {
+  if (req.method !== 'GET') return false;
+  if (req.path.startsWith('/api/') || req.path.startsWith('/sdk/')) return false;
+  if (!readCookie(req, 'uxlab_proto')) return false;
+  return String(req.get('sec-fetch-dest') || '') === 'iframe';
+}
+function serveNestedProtoPage(req: express.Request, res: express.Response) {
+  return serveProtoPage(req, res, resolveProtoOrigin(req) + req.originalUrl, true);
+}
+
+async function serveProtoPage(req: express.Request, res: express.Response, rawUrl: string, nested: boolean) {
   const esc = (v: string) => String(v).replace(/[^A-Za-z0-9_\-.:]/g, '');
   const testId = esc((req.query.testId as string) || '');
   const trackingId = esc((req.query.trackingId as string) || '');
@@ -2435,7 +2448,7 @@ app.get('/api/prototype-runtime', async (req, res) => {
     const headInjection = `
       <script>try{history.replaceState(history.state,'',${routePath});}catch(e){}</script>
       <script src="/sdk/html2canvas.min.js"></script>
-      <script src="/sdk/uxlab-runtime-sdk.js" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
+      <script src="/sdk/uxlab-runtime-sdk.js" data-nested="${nested ? '1' : ''}" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
     `;
 
     if (/<head[^>]*>/i.test(html)) {
@@ -2458,7 +2471,7 @@ app.get('/api/prototype-runtime', async (req, res) => {
       diagnostic: `Falha ao conectar ao protótipo real [${rawUrl}].`
     });
   }
-});
+}
 
 // Snapshot persistence API
 app.post('/api/snapshots', (req, res) => {
@@ -2544,6 +2557,7 @@ async function startServer() {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.use((req, res, next) => (isProtoAssetRequest(req) ? proxyProtoAsset(req, res) : next()));
+    app.use((req, res, next) => (isProtoPageRequest(req) ? serveNestedProtoPage(req, res) : next()));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

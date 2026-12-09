@@ -28,12 +28,34 @@
   var participantId = attr('data-participant-id', '');
   var mode = attr('data-mode', 'run'); // 'run' (participante) | 'map' (mapeamento) | 'visual' (Raio-X) | 'preview' (revisão do design: nada é registrado)
 
+  // Protótipos que trocam de página (ex.: index → /prototipo/index.html) recarregam o SDK sem
+  // parâmetros. A configuração fica guardada em window.name, que sobrevive à troca de página no iframe.
+  var NAME_KEY = '__uxlab__:';
+  var saveCfg = function () {
+    try {
+      window.name = NAME_KEY + JSON.stringify({ testId: testId, trackingId: trackingId, sessionId: sessionId, participantId: participantId, mode: mode });
+    } catch (e) {}
+  };
+  if (attr('data-nested', '') === '1') {
+    try {
+      if (String(window.name).indexOf(NAME_KEY) === 0) {
+        var saved = JSON.parse(String(window.name).slice(NAME_KEY.length));
+        testId = saved.testId || testId;
+        trackingId = saved.trackingId || trackingId;
+        sessionId = saved.sessionId || sessionId;
+        participantId = saved.participantId || participantId;
+        mode = saved.mode || mode;
+      }
+    } catch (e) {}
+  }
+  saveCfg();
+
   window.UXLab = window.UXLab || {
     init: function (config) {
       console.log('[UXLab SDK] init', config);
     }
   };
-  window.UXLab.version = '3.7.0';
+  window.UXLab.version = '3.8.0';
   window.UXLab.getCurrentScreen = function () {
     return currentScene;
   };
@@ -1001,6 +1023,7 @@
     if (d.type === 'UXLAB_SET_SESSION' && d.sessionId) {
       sessionId = String(d.sessionId);
       if (d.participantId) participantId = String(d.participantId);
+      saveCfg();
       // nova sessão: captura de novo os cenários para este participante
       capturedScreens = {};
       if (currentScene) setTimeout(function () { captureViewport(currentScene); }, 300);
