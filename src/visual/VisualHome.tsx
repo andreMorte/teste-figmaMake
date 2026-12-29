@@ -37,7 +37,7 @@ export const VisualHome: React.FC<{ onNew: () => void; onOpen: (id: string) => v
             <ScanEye className="w-5 h-5 text-violet-600" /> Raio-X da interface
           </h1>
           <p className="text-sm text-slate-500">
-            Cole o link do protótipo do Figma Make, navegue tela a tela e receba, para cada uma, os mapas de atenção, foco e contraste, as áreas que mais chamam o olhar e o parecer de um
+            Cole o link do protótipo (Figma Make ou qualquer site publicado), navegue tela a tela e receba, para cada uma, os mapas de atenção, foco e contraste, as áreas que mais chamam o olhar e o parecer de um
             especialista em produto.
           </p>
         </div>

@@ -98,7 +98,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ tests, onCreate, onOpen, onD
         </div>
         <div className="grid sm:grid-cols-3 gap-4 text-left">
           {[
-            { icon: ScanSearch, title: 'Mapeie o protótipo', text: 'Navegue no Figma Make e grave o caminho esperado de cada tarefa.' },
+            { icon: ScanSearch, title: 'Mapeie o protótipo', text: 'Navegue no protótipo e grave o caminho esperado de cada tarefa.' },
             { icon: Send, title: 'Envie o link', text: 'Cada participante informa o nome e faz as tarefas no protótipo.' },
             { icon: BarChart3, title: 'Analise', text: 'Jornada, heatmap, tempos e SUS de cada pessoa e do time.' }
           ].map((s, i) => (

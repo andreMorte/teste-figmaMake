@@ -11,6 +11,7 @@ import {
   updateTest
 } from '../../services/dataService';
 import { isFigmaUrl, toFigmaEmbedUrl, getShareableTestUrl, getDesignPreviewUrl } from '../../utils/figmaUtils';
+import { PrototypeLinkCheck } from '../PrototypeLinkCheck';
 import { ScreenMapper, getTaskSteps, withTaskSteps } from './ScreenMapper';
 import { MetricsStep } from './MetricsStep';
 import { HypothesesEditor } from './HypothesesEditor';
@@ -155,7 +156,7 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
   });
 
   // STEP 4 STATE: Prototype & Publication
-  const [prototypeUrl, setPrototypeUrl] = useState(e ? e.prototypeUrl || '' : 'https://evil-chess-37482794.figma.site');
+  const [prototypeUrl, setPrototypeUrl] = useState(e ? e.prototypeUrl || '' : '');
   // Mapeamento de cenários (Etapa 2)
   const [screenMap, setScreenMap] = useState<MappedScreen[]>(e?.screenMap || []);
   const [isMapperOpen, setIsMapperOpen] = useState(false);
@@ -678,7 +679,7 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
             <section className="px-6 sm:px-8 py-6 grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)] gap-4 md:gap-8">
               <div>
                 <div className="text-sm font-semibold text-slate-900">Protótipo</div>
-                <p className="text-xs text-slate-500 mt-1">O link que o participante vai navegar (Figma Make ou protótipo publicado).</p>
+                <p className="text-xs text-slate-500 mt-1">O link que o participante vai navegar: Figma Make, Vercel, Netlify ou qualquer site publicado.</p>
               </div>
               <div className="space-y-1.5">
                 <div className={`flex items-center gap-2 rounded-xl border bg-white px-3 focus-within:ring-2 focus-within:ring-blue-500/15 ${
@@ -692,7 +693,7 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
                       setPrototypeUrl(e.target.value);
                       setVerificationPassed(null);
                     }}
-                    placeholder="https://seu-prototipo.figma.site"
+                    placeholder="https://seu-prototipo.com"
                     className="flex-1 min-w-0 py-2.5 text-sm text-slate-900 font-mono outline-none bg-transparent"
                   />
                   {prototypeUrl.trim() && (
@@ -702,6 +703,7 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
                   )}
                 </div>
                 {step1Tried && !prototypeUrl.trim() && <p className="text-xs text-rose-600">Cole o link do protótipo para continuar.</p>}
+                {prototypeUrl.trim() && <PrototypeLinkCheck url={prototypeUrl} />}
               </div>
             </section>
 

@@ -2353,39 +2353,101 @@ function resolveProtoOrigin(req: express.Request): string {
   return DEFAULT_PROTO_ORIGIN;
 }
 
+// Bloqueia endereços internos (localhost, rede privada, metadados da nuvem): o proxy só busca sites públicos.
+// Para testes locais, UXLAB_ALLOW_PRIVATE=1 libera.
+function isBlockedHost(host: string): boolean {
+  if (process.env.UXLAB_ALLOW_PRIVATE === '1') return false;
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || h.endsWith('.local')) return true;
+  if (h === '::1' || h === '0.0.0.0' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) return true;
+  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return true;
+  }
+  return false;
+}
+
+function normalizeProtoUrl(raw: string): URL {
+  let t = String(raw || '').trim();
+  if (!/^https?:\/\//i.test(t)) t = `https://${t}`;
+  const u = new URL(t);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Use um link http ou https.');
+  if (isBlockedHost(u.hostname)) throw new Error('Esse endereço é interno e não pode ser aberto pelo UX Test Lab.');
+  return u;
+}
+
+const PASS_REQ_HEADERS = ['accept', 'accept-language', 'content-type', 'range', 'if-none-match', 'if-modified-since', 'rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-url', 'x-requested-with'];
+const PASS_RES_HEADERS = ['content-type', 'cache-control', 'etag', 'last-modified', 'content-disposition', 'content-range', 'accept-ranges', 'vary', 'x-nextjs-matched-path'];
+
+// Busca um arquivo (ou chamada de API) no site do protótipo e devolve na origem do UX Test Lab.
+async function forwardToProto(req: express.Request, res: express.Response, targetOrigin: string, pathAndQuery: string) {
+  const targetUrl = `${targetOrigin}${pathAndQuery}`;
+  try {
+    normalizeProtoUrl(targetOrigin);
+    const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) UXLabRunner/3.0' };
+    PASS_REQ_HEADERS.forEach((h) => {
+      const v = req.get(h);
+      if (v) headers[h] = v;
+    });
+    let body: any;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      // express.json já leu o corpo JSON; os outros tipos ainda estão no fluxo da requisição
+      if (req.body && typeof req.body === 'object' && Object.keys(req.body).length && /json/i.test(req.get('content-type') || '')) {
+        body = JSON.stringify(req.body);
+      } else {
+        const chunks: Buffer[] = [];
+        for await (const c of req as any) chunks.push(Buffer.from(c));
+        body = chunks.length ? Buffer.concat(chunks) : undefined;
+      }
+    }
+    const upstreamRes = await fetch(targetUrl, { method: req.method, headers, body, redirect: 'follow' });
+    res.status(upstreamRes.status);
+    PASS_RES_HEADERS.forEach((h) => {
+      const v = upstreamRes.headers.get(h);
+      if (v) res.setHeader(h, v);
+    });
+    if (!upstreamRes.headers.get('content-type')) res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.method === 'HEAD') return res.end();
+    const buffer = Buffer.from(await upstreamRes.arrayBuffer());
+    res.send(buffer);
+  } catch (err: any) {
+    if (!res.headersSent) res.status(502).json({ error: 'Proxy asset failure', message: err.message, targetUrl });
+  }
+}
+
 async function proxyProtoAsset(req: express.Request, res: express.Response) {
   const targetOrigin = resolveProtoOrigin(req);
   const query = new URLSearchParams(req.query as Record<string, string>);
   query.delete('origin');
   const qs = query.toString();
-  const targetUrl = `${targetOrigin}${req.baseUrl}${req.path === '/' && req.baseUrl ? '' : req.path}${qs ? `?${qs}` : ''}`;
-  try {
-    const upstreamRes = await fetch(targetUrl, {
-      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-      headers: { 'User-Agent': 'Mozilla/5.0 UXLabRunner/3.0', Accept: req.get('accept') || '*/*' }
-    });
-    res.status(upstreamRes.status);
-    const contentType = upstreamRes.headers.get('content-type') || 'application/octet-stream';
-    res.setHeader('Content-Type', contentType);
-    const cache = upstreamRes.headers.get('cache-control');
-    if (cache) res.setHeader('Cache-Control', cache);
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    const buffer = await upstreamRes.arrayBuffer();
-    res.send(Buffer.from(buffer));
-  } catch (err: any) {
-    res.status(502).json({ error: 'Proxy asset failure', message: err.message, targetUrl });
-  }
+  return forwardToProto(req, res, targetOrigin, `${req.baseUrl}${req.path === '/' && req.baseUrl ? '' : req.path}${qs ? `?${qs}` : ''}`);
 }
 app.use(PROXY_PREFIXES, proxyProtoAsset);
+
+// Caminho explícito /__uxp/<origem>/<caminho>: não depende de cookie nem de Referer.
+// O script injetado no protótipo redireciona para cá os fetch/XHR do site (inclusive os
+// feitos com credentials:"omit", que não levam cookie, e as chamadas /api/ do próprio site).
+app.all(/^\/__uxp\/([^/]+)(\/.*)?$/, (req, res) => {
+  const m = req.path.match(/^\/__uxp\/([^/]+)(\/.*)?$/);
+  let origin = '';
+  try {
+    origin = new URL(decodeURIComponent(m?.[1] || '')).origin;
+  } catch {}
+  if (!/^https?:\/\//.test(origin)) return res.status(400).json({ error: 'Origem inválida' });
+  const qi = req.originalUrl.indexOf('?');
+  return forwardToProto(req, res, origin, `${m?.[2] || '/'}${qi >= 0 ? req.originalUrl.slice(qi) : ''}`);
+});
 
 // Protótipos publicados com outro empacotador (ex.: Vite → /assets/index-xxx.js, /logo.svg)
 // pedem arquivos em caminhos que este app não tem. Se o arquivo não existe aqui, não é
 // navegação de página e há um protótipo carregado (cookie), buscamos no site do protótipo.
 function isProtoAssetRequest(req: express.Request): boolean {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   if (req.path.startsWith('/api/') || req.path.startsWith('/sdk/')) return false;
   if (!readCookie(req, 'uxlab_proto')) return false;
   const dest = String(req.get('sec-fetch-dest') || '');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return dest !== 'document';
   if (dest) return !['document', 'iframe', 'frame', 'embed', 'object'].includes(dest);
   const accept = String(req.get('accept') || '');
   return !accept.includes('text/html');
@@ -2406,6 +2468,34 @@ function serveNestedProtoPage(req: express.Request, res: express.Response) {
   return serveProtoPage(req, res, resolveProtoOrigin(req) + req.originalUrl, true);
 }
 
+// Script que roda antes de tudo no protótipo: leva fetch/XHR do site para o proxy e
+// desliga service workers (que tentariam se registrar na origem do UX Test Lab).
+function protoRuntimePatch(targetOrigin: string): string {
+  const O = JSON.stringify(targetOrigin);
+  return `<script>(function(){try{var O=${O},P='/__uxp/'+encodeURIComponent(O),L=location.origin;
+var nf=window.fetch;window.__uxlabNativeFetch=nf&&nf.bind(window);window.__uxlabProtoOrigin=O;
+function rw(u){try{var x=new URL(String(u),location.href);
+if(x.origin===L){if(/^\\/(sdk|__uxp)\\//.test(x.pathname))return null;return P+x.pathname+x.search+x.hash;}
+if(x.origin===O)return P+x.pathname+x.search+x.hash;}catch(e){}return null;}
+if(nf)window.fetch=function(i,o){try{if(typeof i==='string'||i instanceof URL){var r=rw(i);if(r)return nf.call(window,r,o);}
+else if(i&&i.url){var r2=rw(i.url);if(r2)return nf.call(window,new Request(r2,i),o);}}catch(e){}return nf.call(window,i,o);};
+var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=[].slice.call(arguments);try{var r=rw(u);if(r)a[1]=r;}catch(e){}return xo.apply(this,a);};
+if(navigator.serviceWorker){try{navigator.serviceWorker.register=function(){return Promise.reject(new Error('UXLab: service worker desligado no teste'));};}catch(e){}}
+}catch(e){}})();</script>`;
+}
+
+function protoErrorPage(title: string, detail: string, url: string): string {
+  const esc = (s: string) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(title)}</title></head>
+<body style="margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh">
+<div style="max-width:520px;padding:32px;background:#fff;border:1px solid #e2e8f0;border-radius:16px">
+<div style="font-size:18px;font-weight:700;margin-bottom:8px">${esc(title)}</div>
+<div style="font-size:14px;color:#475569;line-height:1.5">${esc(detail)}</div>
+<div style="font-size:12px;color:#94a3b8;margin-top:16px;word-break:break-all">${esc(url)}</div></div>
+<script>try{parent.postMessage({type:'UXLAB_PROXY_ERROR',title:${JSON.stringify(title)},detail:${JSON.stringify(detail)}},'*')}catch(e){}</script>
+</body></html>`;
+}
+
 async function serveProtoPage(req: express.Request, res: express.Response, rawUrl: string, nested: boolean) {
   const esc = (v: string) => String(v).replace(/[^A-Za-z0-9_\-.:]/g, '');
   const testId = esc((req.query.testId as string) || '');
@@ -2414,38 +2504,48 @@ async function serveProtoPage(req: express.Request, res: express.Response, rawUr
   const participantId = esc((req.query.participantId as string) || '');
   const qm = req.query.mode as string;
   const mode = qm === 'map' || qm === 'visual' || qm === 'preview' ? qm : 'run';
+  res.setHeader('Cache-Control', 'no-store');
 
+  let urlObj: URL;
   try {
-    let targetUrl = rawUrl.trim();
-    if (!/^https?:\/\//i.test(targetUrl)) {
-      targetUrl = `https://${targetUrl}`;
-    }
-    const urlObj = new URL(targetUrl);
-
-    const upstream = await fetch(targetUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) UXLabRunner/3.0' }
+    urlObj = normalizeProtoUrl(rawUrl);
+  } catch (err: any) {
+    return res.status(400).type('html').send(protoErrorPage('Link inválido', err.message, rawUrl));
+  }
+  try {
+    const upstream = await fetch(urlObj.toString(), {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) UXLabRunner/3.0', Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'Accept-Language': 'pt-BR,pt;q=0.9' },
+      redirect: 'follow'
     });
-
+    // Depois de redirecionamentos (ex.: sem www → com www), vale o endereço final
+    const finalUrl = new URL(upstream.url || urlObj.toString());
+    const targetOrigin = finalUrl.origin;
     if (!upstream.ok) {
-      return res.status(upstream.status).json({
-        error: 'UPSTREAM_HTTP_ERROR',
-        status: upstream.status,
-        statusText: upstream.statusText,
-        url: targetUrl,
-        diagnostic: `O protótipo em [${targetUrl}] retornou código HTTP ${upstream.status}.`
-      });
+      const msg =
+        upstream.status === 401 || upstream.status === 403
+          ? 'O site pediu login ou bloqueou o acesso. Publique o protótipo sem senha ou com acesso público.'
+          : upstream.status === 404
+          ? 'A página não foi encontrada. Confira se o link está publicado e completo.'
+          : `O site respondeu com o código ${upstream.status}.`;
+      return res.status(upstream.status).type('html').send(protoErrorPage('Não foi possível abrir o protótipo', msg, finalUrl.toString()));
+    }
+    const ctype = upstream.headers.get('content-type') || '';
+    if (nested && !/html/i.test(ctype)) {
+      // navegação para um arquivo (PDF, imagem): repassa como veio
+      res.setHeader('Content-Type', ctype || 'application/octet-stream');
+      return res.send(Buffer.from(await upstream.arrayBuffer()));
     }
 
     let html = await upstream.text();
-    const targetOrigin = urlObj.origin;
-
     // URLs absolutas do próprio site passam a ser servidas pelo proxy
     html = html.split(`${targetOrigin}/`).join('/');
+    // CSP do próprio site (meta) bloquearia o SDK e as capturas; o protótipo roda isolado no iframe
+    html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
 
-    // Sem <base>: os caminhos absolutos (/_runtimes, /_json...) caem no proxy acima.
     // O roteador do site precisa ver o caminho original do protótipo, não /api/prototype-runtime.
-    const routePath = JSON.stringify((urlObj.pathname || '/') + urlObj.search + urlObj.hash);
+    const routePath = JSON.stringify((finalUrl.pathname || '/') + finalUrl.search + (urlObj.hash || finalUrl.hash));
     const headInjection = `
+      ${protoRuntimePatch(targetOrigin)}
       <script>try{history.replaceState(history.state,'',${routePath});}catch(e){}</script>
       <script src="/sdk/html2canvas.min.js"></script>
       <script src="/sdk/uxlab-runtime-sdk.js" data-nested="${nested ? '1' : ''}" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
@@ -2453,25 +2553,64 @@ async function serveProtoPage(req: express.Request, res: express.Response, rawUr
 
     if (/<head[^>]*>/i.test(html)) {
       html = html.replace(/<head[^>]*>/i, (m) => `${m}${headInjection}`);
-    } else if (html.includes('<html')) {
-      html = html.replace(/<html[^>]*>/, `$&<head>${headInjection}</head>`);
+    } else if (/<html[^>]*>/i.test(html)) {
+      html = html.replace(/<html[^>]*>/i, `$&<head>${headInjection}</head>`);
     } else {
       html = `<head>${headInjection}</head>${html}`;
     }
 
     res.setHeader('Set-Cookie', `uxlab_proto=${encodeURIComponent(targetOrigin)}; Path=/; SameSite=Lax`);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
     return res.send(html);
   } catch (err: any) {
-    return res.status(502).json({
-      error: 'PROTOTYPE_CONNECTION_FAILED',
-      message: err.message,
-      url: rawUrl,
-      diagnostic: `Falha ao conectar ao protótipo real [${rawUrl}].`
-    });
+    return res
+      .status(502)
+      .type('html')
+      .send(protoErrorPage('Não foi possível conectar ao protótipo', 'O site não respondeu. Confira se o link está publicado e acessível pela internet.', rawUrl));
   }
 }
+
+// Confere um link antes de criar o teste ou a análise: abre, segue redirecionamentos e diz o que encontrou.
+app.get('/api/prototype-check', async (req, res) => {
+  const raw = String(req.query.url || '');
+  let u: URL;
+  try {
+    u = normalizeProtoUrl(raw);
+  } catch (err: any) {
+    return res.json({ ok: false, reason: 'invalid', message: err.message });
+  }
+  if (/(^|\.)figma\.com$/i.test(u.hostname) && !/\/proto\//.test(u.pathname)) {
+    return res.json({ ok: false, reason: 'figma_file', message: 'Esse é o link do arquivo no Figma. Use o link publicado (Figma Make: Publicar → .figma.site).' });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const r = await fetch(u.toString(), {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) UXLabRunner/3.0', Accept: 'text/html,*/*;q=0.8' },
+      redirect: 'follow',
+      signal: ctrl.signal
+    });
+    const finalUrl = r.url || u.toString();
+    const ctype = r.headers.get('content-type') || '';
+    const html = /html/i.test(ctype) ? (await r.text()).slice(0, 400000) : '';
+    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const host = new URL(finalUrl).hostname;
+    const kind = /figma\.site$/i.test(host) ? 'figma_make' : /vercel\.app$/i.test(host) ? 'vercel' : /netlify\.app$/i.test(host) ? 'netlify' : /github\.io$/i.test(host) ? 'github_pages' : 'web';
+    const warnings: string[] = [];
+    if (/type=["']password["']/i.test(html) && /(senha|password|login|entrar)/i.test(html)) warnings.push('A primeira tela parece pedir senha ou login. O participante vai precisar dela.');
+    if (html && !/<script/i.test(html) && html.length < 200) warnings.push('A página veio quase vazia.');
+    if (!r.ok) {
+      const message = r.status === 401 || r.status === 403 ? 'O site pediu login ou bloqueou o acesso.' : r.status === 404 ? 'Página não encontrada.' : `O site respondeu com o código ${r.status}.`;
+      return res.json({ ok: false, reason: 'http', status: r.status, finalUrl, kind, message });
+    }
+    if (!/html/i.test(ctype)) return res.json({ ok: false, reason: 'not_html', finalUrl, kind, message: 'Esse link não abre uma página (é um arquivo).' });
+    return res.json({ ok: true, status: r.status, finalUrl, kind, title, redirected: finalUrl.replace(/\/$/, '') !== u.toString().replace(/\/$/, ''), warnings });
+  } catch (err: any) {
+    return res.json({ ok: false, reason: 'unreachable', message: err?.name === 'AbortError' ? 'O site demorou demais para responder.' : 'Não foi possível acessar o site. Confira se ele está publicado.' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
 
 // Snapshot persistence API
 app.post('/api/snapshots', (req, res) => {

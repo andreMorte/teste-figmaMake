@@ -1,3 +1,4 @@
+import { PrototypeLinkCheck } from '../components/PrototypeLinkCheck';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, Check, Loader2, Monitor, RefreshCw, ScanEye, Smartphone, Trash2, Wand2, AlertTriangle, Info } from 'lucide-react';
 import { canInstrumentPrototype, getInstrumentedPrototypeUrl } from '../utils/figmaUtils';
@@ -41,11 +42,11 @@ export const VisualCapture: React.FC<{ existing?: VisualAnalysis | null; onCance
         <p className="text-sm text-slate-500">Depois você navega pelo protótipo e captura cada tela do fluxo, na ordem em que o usuário passaria.</p>
       </div>
       <div className="rounded-2xl bg-white border border-slate-200 divide-y divide-slate-100">
-        <Field label="Link do protótipo" hint="O link publicado do Figma Make (termina em .figma.site).">
+        <Field label="Link do protótipo" hint="O link publicado do protótipo ou do site: Figma Make, Vercel, Netlify ou qualquer endereço no ar.">
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://seu-prototipo.figma.site"
+            placeholder="https://seu-prototipo.com"
             className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 ${
               tried && !urlOk ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200 bg-slate-50 focus:bg-white'
             }`}
@@ -54,6 +55,11 @@ export const VisualCapture: React.FC<{ existing?: VisualAnalysis | null; onCance
             <p className="text-xs text-rose-600 mt-1.5">
               {isFigmaFile ? 'Esse é um link do arquivo no Figma. Use o link publicado do Figma Make (Publicar → .figma.site).' : 'Informe um link válido do protótipo publicado.'}
             </p>
+          )}
+          {url.trim() && !(tried && !urlOk) && (
+            <div className="mt-1.5">
+              <PrototypeLinkCheck url={url} />
+            </div>
           )}
         </Field>
         <Field label="Nome da análise">

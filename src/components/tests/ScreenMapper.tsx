@@ -267,7 +267,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
   const statusLabel = !loadedUrl
     ? 'Informe a URL do protótipo'
     : !canInstrument
-    ? 'Links figma.com não permitem leitura de cenários — use a URL publicada do Figma Make (*.figma.site)'
+    ? 'Links figma.com não permitem leitura de cenários — use o link publicado do protótipo (ex.: .figma.site, .vercel.app ou o domínio do site)'
     : !iframeLoaded
     ? 'Carregando protótipo...'
     : sdkConnected
@@ -364,7 +364,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
                 <div className="m-auto text-center text-xs text-slate-500 max-w-sm p-6">
                   {canInstrument || !loadedUrl
                     ? 'Informe a URL publicada do protótipo e clique em Carregar.'
-                    : 'Para mapear cenários, use a URL publicada do Figma Make (ex.: https://nome.figma.site). Links do figma.com/proto rodam em outro domínio e não podem ser lidos.'}
+                    : 'Para mapear cenários, use o link publicado do protótipo ou do site (Figma Make, Vercel, Netlify...). Links do figma.com/proto rodam em outro domínio e não podem ser lidos.'}
                 </div>
               )}
             </div>
@@ -572,7 +572,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
                 <Info className="w-4 h-4 shrink-0 text-slate-400" />
                 <span>
                   Os cenários são identificados pelo título principal, subtítulo, indicador de etapa (“1 de 3”) e modais abertos. Para
-                  controle total, peça ao Figma Make para adicionar <code className="font-mono text-blue-600">data-uxlab-screen="nome-da-tela"</code> no
+                  controle total, peça ao Figma Make (ou ao time do site) para adicionar <code className="font-mono text-blue-600">data-uxlab-screen="nome-da-tela"</code> no
                   container de cada tela.
                 </span>
               </div>

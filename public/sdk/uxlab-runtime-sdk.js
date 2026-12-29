@@ -55,7 +55,7 @@
       console.log('[UXLab SDK] init', config);
     }
   };
-  window.UXLab.version = '3.8.0';
+  window.UXLab.version = '3.9.0';
   window.UXLab.getCurrentScreen = function () {
     return currentScene;
   };
@@ -509,14 +509,14 @@
       var body = {};
       for (var k in payload) if (k !== 'type' && k !== 'thumbnail') body[k] = payload[k];
       if (mode === 'map') body.participantName = 'Mapeamento do pesquisador';
-      fetch('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(function () {});
+      (window.__uxlabNativeFetch || fetch)('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(function () {});
     } catch (e) {}
   }
   function reportDiagnostic(kind, data) {
     if (mode === 'preview') return; // revisão do design: nada é registrado
     try {
       var body = { kind: kind, testId: testId, sessionId: currentSessionId(), mode: mode, url: location.pathname, ua: navigator.userAgent, viewport: [window.innerWidth, window.innerHeight], data: data, timestamp: new Date().toISOString() };
-      fetch('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(function () {});
+      (window.__uxlabNativeFetch || fetch)('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(function () {});
     } catch (e) {}
   }
   function docSize() {
@@ -689,6 +689,16 @@
   );
 
   window.addEventListener('popstate', function () { scheduleCheck(300); });
+  // Sites com roteador próprio (React Router, Next.js...) trocam de página por pushState sem popstate
+  ['pushState', 'replaceState'].forEach(function (fn) {
+    var orig = history[fn];
+    if (typeof orig !== 'function') return;
+    history[fn] = function () {
+      var r = orig.apply(this, arguments);
+      try { scheduleCheck(300); } catch (e) {}
+      return r;
+    };
+  });
   window.addEventListener('hashchange', function () { scheduleCheck(300); });
 
 
