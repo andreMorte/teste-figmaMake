@@ -2345,6 +2345,16 @@ function readCookie(req: express.Request, name: string): string {
 function resolveProtoOrigin(req: express.Request): string {
   const fromQuery = req.query.origin as string;
   if (fromQuery && /^https?:\/\//.test(fromQuery)) return new URL(fromQuery).origin;
+  // Um arquivo pedido de dentro de outro arquivo do protótipo (import de módulo, url() de CSS)
+  // traz no Referer o endereço /__uxp/<origem>/...: é a fonte mais confiável, vale por aba.
+  try {
+    const ref = req.get('referer');
+    const m = ref ? new URL(ref).pathname.match(/^\/__uxp\/([^/]+)\//) : null;
+    if (m) {
+      const o = new URL(decodeURIComponent(m[1])).origin;
+      if (/^https?:\/\//.test(o)) return o;
+    }
+  } catch {}
   const fromCookie = readCookie(req, 'uxlab_proto');
   if (fromCookie && /^https?:\/\//.test(fromCookie)) return fromCookie;
   try {
@@ -2381,6 +2391,49 @@ function normalizeProtoUrl(raw: string): URL {
   return u;
 }
 
+
+const uxpPrefix = (origin: string) => `/__uxp/${encodeURIComponent(origin)}`;
+const RESERVED_PATH = /^\/(sdk|__uxp)\//;
+
+// Caminhos que começam com "/" no protótipo passam a apontar para /__uxp/<origem>/...
+// Assim cada iframe busca os próprios arquivos sem depender do cookie (que é um só para todas as abas).
+function rewriteRootUrl(u: string, prefix: string): string {
+  if (!u || u[0] !== '/' || u[1] === '/' || RESERVED_PATH.test(u)) return u;
+  return prefix + u;
+}
+function rewriteCssUrls(css: string, prefix: string): string {
+  return css
+    .replace(/url\(\s*(['"]?)(\/(?!\/)[^'")\s]*)\1\s*\)/gi, (m, q, u) => `url(${q}${rewriteRootUrl(u, prefix)}${q})`)
+    .replace(/@import\s+(['"])(\/(?!\/)[^'"]*)\1/gi, (m, q, u) => `@import ${q}${rewriteRootUrl(u, prefix)}${q}`);
+}
+function rewriteJsImports(js: string, prefix: string): string {
+  return js
+    .replace(/(\bfrom\s*)(['"])(\/(?!\/)[^'"\n]*)\2/g, (m, a, q, u) => `${a}${q}${rewriteRootUrl(u, prefix)}${q}`)
+    .replace(/(\bimport\s*\(?\s*)(['"])(\/(?!\/)[^'"\n]*)\2/g, (m, a, q, u) => `${a}${q}${rewriteRootUrl(u, prefix)}${q}`);
+}
+function rewriteHtmlUrls(html: string, origin: string): string {
+  const prefix = uxpPrefix(origin);
+  // arquivos carregados por elementos (não mexe em <a>, <form> nem <iframe>: navegação segue pelo runtime)
+  html = html.replace(/<(script|link|img|source|video|audio|track|embed|input)\b[^>]*>/gi, (tag) =>
+    tag
+      .replace(/(\s(?:src|href|poster|data-src)\s*=\s*)(["'])(\/(?!\/)[^"']*)\2/gi, (m, a, q, u) => `${a}${q}${rewriteRootUrl(u, prefix)}${q}`)
+      .replace(/(\s(?:srcset|imagesrcset)\s*=\s*)(["'])([^"']*)\2/gi, (m, a, q, v) =>
+        `${a}${q}${v
+          .split(',')
+          .map((part: string) => part.replace(/^(\s*)(\/(?!\/)\S*)/, (mm: string, sp: string, u: string) => sp + rewriteRootUrl(u, prefix)))
+          .join(',')}${q}`
+      )
+  );
+  // scripts embutidos: import/from com caminho da raiz (ex.: Figma Make importa '/_runtimes/...')
+  html = html.replace(/(<script\b(?![^>]*\ssrc=)[^>]*>)([\s\S]*?)(<\/script>)/gi, (m, a, js, b) => a + rewriteJsImports(js, prefix) + b);
+  // estilos embutidos
+  html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, a, css, b) => a + rewriteCssUrls(css, prefix) + b);
+  html = html.replace(/(\sstyle\s*=\s*)(["'])([^"']*url\([^"']*)\2/gi, (m, a, q, css) => a + q + rewriteCssUrls(css, prefix) + q);
+  // o protótipo roda isolado no iframe: política de referência do site impediria achar a origem dos arquivos
+  html = html.replace(/<meta[^>]+name\s*=\s*["']?referrer["']?[^>]*>/gi, '');
+  return html;
+}
+
 const PASS_REQ_HEADERS = ['accept', 'accept-language', 'content-type', 'range', 'if-none-match', 'if-modified-since', 'rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-url', 'x-requested-with'];
 const PASS_RES_HEADERS = ['content-type', 'cache-control', 'etag', 'last-modified', 'content-disposition', 'content-range', 'accept-ranges', 'vary', 'x-nextjs-matched-path'];
 
@@ -2414,6 +2467,11 @@ async function forwardToProto(req: express.Request, res: express.Response, targe
     if (!upstreamRes.headers.get('content-type')) res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Access-Control-Allow-Origin', '*');
     if (req.method === 'HEAD') return res.end();
+    const ctype = upstreamRes.headers.get('content-type') || '';
+    if (/text\/css/i.test(ctype)) {
+      // url(/...) dentro do CSS também precisa saber de qual site vem
+      return res.send(rewriteCssUrls(await upstreamRes.text(), uxpPrefix(targetOrigin)));
+    }
     const buffer = Buffer.from(await upstreamRes.arrayBuffer());
     res.send(buffer);
   } catch (err: any) {
@@ -2458,7 +2516,7 @@ function isProtoAssetRequest(req: express.Request): boolean {
 }
 
 // Carrega o HTML real do protótipo e injeta o SDK de telemetria/mapeamento
-app.get('/api/prototype-runtime', (req, res) => serveProtoPage(req, res, (req.query.url as string) || DEFAULT_PROTO_ORIGIN, false));
+app.get('/api/prototype-runtime', (req, res) => serveProtoPage(req, res, (req.query.url as string) || DEFAULT_PROTO_ORIGIN, req.query.nested === '1'));
 
 // O protótipo navegou para outra página dentro do iframe (ex.: /prototipo/index.html).
 // Servimos a página do site do protótipo com o SDK, em vez da tela do UX Test Lab.
@@ -2475,17 +2533,8 @@ function serveNestedProtoPage(req: express.Request, res: express.Response) {
 // Script que roda antes de tudo no protótipo: leva fetch/XHR do site para o proxy e
 // desliga service workers (que tentariam se registrar na origem do UX Test Lab).
 function protoRuntimePatch(targetOrigin: string): string {
-  const O = JSON.stringify(targetOrigin);
-  return `<script>(function(){try{var O=${O},P='/__uxp/'+encodeURIComponent(O),L=location.origin;
-var nf=window.fetch;window.__uxlabNativeFetch=nf&&nf.bind(window);window.__uxlabProtoOrigin=O;
-function rw(u){try{var x=new URL(String(u),location.href);
-if(x.origin===L){if(/^\\/(sdk|__uxp)\\//.test(x.pathname))return null;return P+x.pathname+x.search+x.hash;}
-if(x.origin===O)return P+x.pathname+x.search+x.hash;}catch(e){}return null;}
-if(nf)window.fetch=function(i,o){try{if(typeof i==='string'||i instanceof URL){var r=rw(i);if(r)return nf.call(window,r,o);}
-else if(i&&i.url){var r2=rw(i.url);if(r2)return nf.call(window,new Request(r2,i),o);}}catch(e){}return nf.call(window,i,o);};
-var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=[].slice.call(arguments);try{var r=rw(u);if(r)a[1]=r;}catch(e){}return xo.apply(this,a);};
-if(navigator.serviceWorker){try{navigator.serviceWorker.register=function(){return Promise.reject(new Error('UXLab: service worker desligado no teste'));};}catch(e){}}
-}catch(e){}})();</script>`;
+  const attr = targetOrigin.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
+  return `<script src="/sdk/uxlab-proxy-patch.js" data-origin="${attr}"></script>`;
 }
 
 function protoErrorPage(title: string, detail: string, url: string): string {
@@ -2545,13 +2594,14 @@ async function serveProtoPage(req: express.Request, res: express.Response, rawUr
     html = html.split(`${targetOrigin}/`).join('/');
     // CSP do próprio site (meta) bloquearia o SDK e as capturas; o protótipo roda isolado no iframe
     html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
+    html = rewriteHtmlUrls(html, targetOrigin);
 
     // O roteador do site precisa ver o caminho original do protótipo, não /api/prototype-runtime.
     const routePath = JSON.stringify((finalUrl.pathname || '/') + finalUrl.search + (urlObj.hash || finalUrl.hash));
     const headInjection = `
       ${protoRuntimePatch(targetOrigin)}
       <script>try{history.replaceState(history.state,'',${routePath});}catch(e){}</script>
-      <script src="/sdk/html2canvas.min.js"></script>${mode === 'run' ? '\n      <script src="/sdk/rrweb-record.min.js"></script>' : ''}
+      <script src="/sdk/html2canvas.min.js"></script>${mode === 'run' || nested ? '\n      <script src="/sdk/rrweb-record.min.js"></script>' : ''}
       <script src="/sdk/uxlab-runtime-sdk.js" data-nested="${nested ? '1' : ''}" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
     `;
 
@@ -2698,9 +2748,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    // página do protótipo dentro do iframe (inclusive recarregar em "/"): antes dos arquivos do app
+    app.use((req, res, next) => (isProtoPageRequest(req) ? serveNestedProtoPage(req, res) : next()));
     app.use(express.static(distPath));
     app.use((req, res, next) => (isProtoAssetRequest(req) ? proxyProtoAsset(req, res) : next()));
-    app.use((req, res, next) => (isProtoPageRequest(req) ? serveNestedProtoPage(req, res) : next()));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

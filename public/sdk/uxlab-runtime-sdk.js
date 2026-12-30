@@ -55,7 +55,7 @@
       console.log('[UXLab SDK] init', config);
     }
   };
-  window.UXLab.version = '4.0.0';
+  window.UXLab.version = '4.1.0';
   window.UXLab.getCurrentScreen = function () {
     return currentScene;
   };
@@ -546,7 +546,10 @@
     var json = JSON.stringify(events);
     // o protótipo roda pela origem do UX Test Lab: no replay, imagens e estilos vêm do site original
     var o = recOrigin();
-    if (o) json = json.split(location.origin + '/').join(o + '/');
+    if (o) {
+      json = json.split(location.origin + (window.__uxlabProtoPrefix || '/__uxp/' + encodeURIComponent(o))).join(o);
+      json = json.split(location.origin + '/').join(o + '/');
+    }
     var meta = { testId: testId, seq: events[0].timestamp + '-' + (rec.n++) + '-' + Math.random().toString(36).slice(2, 6), started: events[0].timestamp, ended: events[events.length - 1].timestamp, events: events.length, rawSize: json.length, origin: o };
     gzipText(json)
       .then(function (gz) {
