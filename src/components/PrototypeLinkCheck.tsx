@@ -7,9 +7,18 @@ type CheckResult = {
   message?: string;
   finalUrl?: string;
   kind?: string;
+  structure?: string;
   title?: string;
   redirected?: boolean;
   warnings?: string[];
+};
+
+const STRUCTURE: Record<string, string> = {
+  figma_sites: 'protótipo do Figma Make',
+  spa_vite: 'app React/Vite',
+  nextjs: 'app Next.js',
+  spa: 'app JavaScript',
+  html: 'páginas HTML'
 };
 
 const KIND: Record<string, string> = {
@@ -73,6 +82,7 @@ export const PrototypeLinkCheck: React.FC<{ url: string; onResult?: (r: CheckRes
         <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         <span>
           Link no ar · {KIND[result.kind || 'web'] || 'site publicado'}
+          {result.structure && STRUCTURE[result.structure] ? <> ({STRUCTURE[result.structure]})</> : null}
           {result.title ? <> · “{result.title}”</> : null}
           {result.redirected && result.finalUrl ? <span className="text-slate-500"> · abre em {result.finalUrl}</span> : null}
         </span>

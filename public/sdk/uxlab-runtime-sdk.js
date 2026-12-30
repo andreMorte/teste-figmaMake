@@ -48,23 +48,78 @@
       }
     } catch (e) {}
   }
-  saveCfg();
+  // Protótipo que mostra o conteúdo num iframe próprio (ex.: index com <iframe src="/prototipo/index.html">):
+  // o SDK de dentro herda a configuração do SDK de fora (teste, modo, sessão).
+  function isProtoFrame(w) {
+    try {
+      return !!(w && w !== window && w.__UXLAB_SDK_LOADED__ && w.__uxlabCfg);
+    } catch (e) {
+      return false;
+    }
+  }
+  var underProto = isProtoFrame(window.parent);
+  if (underProto && !testId) {
+    try {
+      var pc = window.parent.__uxlabCfg();
+      testId = pc.testId || testId;
+      trackingId = pc.trackingId || trackingId;
+      sessionId = pc.sessionId || sessionId;
+      participantId = pc.participantId || participantId;
+      mode = pc.mode || mode;
+    } catch (e) {}
+  }
+  if (!underProto) saveCfg();
+  window.__uxlabCfg = function () {
+    return { testId: testId, trackingId: trackingId, sessionId: sessionId, participantId: participantId, mode: mode };
+  };
 
   window.UXLab = window.UXLab || {
     init: function (config) {
       console.log('[UXLab SDK] init', config);
     }
   };
-  window.UXLab.version = '4.1.0';
+  window.UXLab.version = '4.2.0';
   window.UXLab.getCurrentScreen = function () {
     return currentScene;
   };
 
+  // Janela do UX Test Lab (painel, runner, Raio-X) acima de todos os níveis do protótipo
+  function hostWindow() {
+    var w = window;
+    for (var i = 0; i < 8; i++) {
+      var p = w.parent;
+      if (!p || p === w) return null;
+      if (isProtoFrame(p)) {
+        w = p;
+        continue;
+      }
+      return p;
+    }
+    return null;
+  }
+  // iframes do próprio protótipo com SDK, ocupando boa parte da tela: o conteúdo de verdade está lá
+  function innerProtoFrames() {
+    var out = [];
+    try {
+      var fs = document.querySelectorAll('iframe');
+      for (var i = 0; i < fs.length; i++) {
+        var cw = fs[i].contentWindow;
+        if (!isProtoFrame(cw)) continue;
+        var r = fs[i].getBoundingClientRect();
+        if (r.width * r.height >= 0.4 * window.innerWidth * window.innerHeight) out.push(cw);
+      }
+    } catch (e) {}
+    return out;
+  }
+  function delegating() {
+    return innerProtoFrames().length > 0;
+  }
   function sendToParent(message) {
     try {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage(message, '*');
-      }
+      // a página de fora só embrulha o iframe: quem fala com o painel é o SDK de dentro
+      if (delegating() && message && message.type !== 'UXLAB_RECORDING') return;
+      var host = hostWindow();
+      if (host) host.postMessage(message, '*');
     } catch (e) {
       console.warn('[UXLab SDK] postMessage falhou', e);
     }
@@ -577,6 +632,7 @@
   }
   function startRecording() {
     if (mode !== 'run' || !sessionId) return;
+    if (underProto) return;
     if (rec.stop && rec.sid === sessionId) return;
     if (rec.stop) stopRecording();
     var R = window.rrwebRecord;
@@ -1112,6 +1168,18 @@
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || typeof d !== 'object') return;
+    if (typeof d.type === 'string' && d.type.indexOf('UXLAB_') === 0) {
+      var inner = innerProtoFrames();
+      if (inner.length) {
+        for (var k = 0; k < inner.length; k++) {
+          try {
+            inner[k].postMessage(d, '*');
+          } catch (e) {}
+        }
+        // sessão e gravação valem nos dois níveis (a gravação de fora já inclui o iframe); o resto é com o de dentro
+        if (d.type !== 'UXLAB_SET_SESSION' && d.type !== 'UXLAB_STOP_RECORDING') return;
+      }
+    }
     if (d.type === 'UXLAB_TRIGGER_CAPTURE') captureViewport(currentScene, 1, true);
     if (d.type === 'UXLAB_VISUAL_SCAN') visualScan(d.requestId);
     if (d.type === 'UXLAB_READ_SCREEN') {
@@ -1127,7 +1195,7 @@
     if (d.type === 'UXLAB_SET_SESSION' && d.sessionId) {
       sessionId = String(d.sessionId);
       if (d.participantId) participantId = String(d.participantId);
-      saveCfg();
+      if (!underProto) saveCfg();
       startRecording();
       // nova sessão: captura de novo os cenários para este participante
       capturedScreens = {};

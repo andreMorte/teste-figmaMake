@@ -820,7 +820,7 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
     setTaskDoneModal(null);
     // fim das tarefas: o SDK fecha a gravação da tela e envia o último bloco antes de o protótipo sair
     document.querySelectorAll('iframe').forEach((f) => f.contentWindow?.postMessage({ type: 'UXLAB_STOP_RECORDING' }, '*'));
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 1000));
     const hasCustom = test.metricConfig.customQuestions !== false && (test.customQuestions || []).length > 0;
     if (hasCustom || test.metricConfig.nps) {
       setStep('custom_survey');

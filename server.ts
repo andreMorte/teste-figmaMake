@@ -2650,6 +2650,17 @@ app.get('/api/prototype-check', async (req, res) => {
     const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const host = new URL(finalUrl).hostname;
     const kind = /figma\.site$/i.test(host) ? 'figma_make' : /vercel\.app$/i.test(host) ? 'vercel' : /netlify\.app$/i.test(host) ? 'netlify' : /github\.io$/i.test(host) ? 'github_pages' : 'web';
+    // como o protótipo é montado (cada tipo carrega arquivos de um jeito; o proxy trata todos)
+    const structure = /sites-runtime|_runtimes\//i.test(html)
+      ? 'figma_sites'
+      : /\/_next\/|__NEXT_DATA__/i.test(html)
+      ? 'nextjs'
+      : /<script[^>]+type=["']module["'][^>]*src=["'][^"']*\/assets\//i.test(html)
+      ? 'spa_vite'
+      : (/<script[^>]+src=/i.test(html) && /<div[^>]+id=["'](root|app)["'][^>]*>\s*<\/div>/i.test(html)) ||
+        /<script\b(?![^>]*\ssrc=)[^>]*>[\s\S]*?(import\(|fetch\(|createObjectURL)/i.test(html)
+      ? 'spa'
+      : 'html';
     const warnings: string[] = [];
     if (/type=["']password["']/i.test(html) && /(senha|password|login|entrar)/i.test(html)) warnings.push('A primeira tela parece pedir senha ou login. O participante vai precisar dela.');
     if (html && !/<script/i.test(html) && html.length < 200) warnings.push('A página veio quase vazia.');
@@ -2658,7 +2669,7 @@ app.get('/api/prototype-check', async (req, res) => {
       return res.json({ ok: false, reason: 'http', status: r.status, finalUrl, kind, message });
     }
     if (!/html/i.test(ctype)) return res.json({ ok: false, reason: 'not_html', finalUrl, kind, message: 'Esse link não abre uma página (é um arquivo).' });
-    return res.json({ ok: true, status: r.status, finalUrl, kind, title, redirected: finalUrl.replace(/\/$/, '') !== u.toString().replace(/\/$/, ''), warnings });
+    return res.json({ ok: true, status: r.status, finalUrl, kind, structure, title, redirected: finalUrl.replace(/\/$/, '') !== u.toString().replace(/\/$/, ''), warnings });
   } catch (err: any) {
     return res.json({ ok: false, reason: 'unreachable', message: err?.name === 'AbortError' ? 'O site demorou demais para responder.' : 'Não foi possível acessar o site. Confira se ele está publicado.' });
   } finally {
