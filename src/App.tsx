@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { CreateTestWizard } from './components/tests/CreateTestWizard';
 import { TestDetailLayout } from './components/tests/TestDetailLayout';
@@ -9,7 +10,9 @@ import { UsabilityTest } from './types';
 import { getTests, deleteTest } from './services/dataService';
 import { FlaskConical, Plus, ChevronRight, LayoutList, ScanEye, ClipboardList, ShieldCheck, LogOut } from 'lucide-react';
 import { VisualApp } from './visual/VisualApp';
-import { AuthProvider, AuthState, fetchMe, logout } from './auth';
+import { AuthProvider, AuthState, fetchMe, logout, watchSession } from './auth';
+import { ErrorScreen, ErrorKind, LoadingScreen } from './components/StatusScreens';
+import { LabLoader } from './components/LabLoader';
 import { LoginView } from './components/auth/LoginView';
 import { AdminPanel } from './components/auth/AdminPanel';
 
@@ -46,6 +49,8 @@ export default function App() {
   const [editingTest, setEditingTest] = useState<UsabilityTest | null>(null);
   // login do painel (o link do participante não pede login)
   const [auth, setAuth] = useState<AuthState | null>(null);
+  const [fatal, setFatal] = useState<ErrorKind | null>(null); // erro que impede usar o painel
+  const [booting, setBooting] = useState(false); // abrindo o painel depois do login
 
   // Carrega os testes e detecta link de participante (/run/ID ou ?test=ID)
   useEffect(() => {
@@ -64,15 +69,26 @@ export default function App() {
           return; // o participante não precisa carregar o painel
         }
       }
-      const me = await fetchMe();
-      setAuth(me);
-      if (!me.role) return; // mostra a tela de login
-      await loadPanel(me);
+      await openPanel();
     }
     init();
   }, []);
 
+  async function openPanel() {
+    setFatal(null);
+    setAuth(null);
+    const me = await fetchMe();
+    if (me.error) return setFatal(me.error);
+    setAuth(me);
+    if (!me.role) return; // mostra a tela de login
+    await loadPanel(me);
+  }
+
+  // abre o painel com o carregamento animado (no mínimo 1,4 s, para não piscar)
   async function loadPanel(me: AuthState) {
+    setBooting(true);
+    watchSession(() => setFatal('session'));
+    const minWait = new Promise((r) => setTimeout(r, 1400));
     {
       if (me.role !== 'admin' && !me.features?.raiox) setSection('tests');
       try {
@@ -88,6 +104,8 @@ export default function App() {
         setServerOnline(false);
       }
     }
+    await minWait;
+    setBooting(false);
   }
 
   const refreshTests = async () => setTests(await getTests());
@@ -138,7 +156,20 @@ export default function App() {
     );
   }
 
-  if (!auth) return <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">Carregando…</div>;
+  if (fatal === 'session')
+    return (
+      <ErrorScreen
+        kind="session"
+        onLogin={() => {
+          setFatal(null);
+          setTests([]);
+          setCurrentView('home');
+          setAuth({ role: null, features: null, configured: true });
+        }}
+      />
+    );
+  if (fatal) return <ErrorScreen kind={fatal} onRetry={() => void openPanel()} />;
+  if (!auth) return <LoadingScreen label="Abrindo o UX Test Lab…" />;
   if (!auth.role)
     return (
       <LoginView
@@ -149,10 +180,12 @@ export default function App() {
         }}
       />
     );
+  if (booting) return <LoadingScreen label={auth.role === 'admin' ? 'Preparando o painel do admin…' : 'Preparando seus testes…'} />;
   const isAdmin = auth.role === 'admin';
   const canRaiox = isAdmin || !!auth.features?.raiox;
   const canAiAnalysis = isAdmin || !!auth.features?.aiAnalysis;
   const signOut = async () => {
+    watchSession(null);
     await logout();
     setTests([]);
     setCurrentView('home');
@@ -312,7 +345,7 @@ export default function App() {
               }}
             />
           ) : (
-            <div className="py-24 text-center text-sm text-slate-400">Carregando testes...</div>
+            <LoadingScreen fullScreen={false} label="Carregando testes…" />
           ))}
 
         {section === 'tests' && currentView === 'create-test' && (

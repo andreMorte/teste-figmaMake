@@ -9,16 +9,36 @@ export interface AuthState {
   role: Role | null;
   features: Features | null;
   configured: boolean;
+  error?: 'offline' | 'server'; // não deu para falar com o servidor
+  status?: number;
 }
 
 export async function fetchMe(): Promise<AuthState> {
   try {
-    const r = await fetch('/api/auth/me', { credentials: 'same-origin' });
-    if (!r.ok) return { role: null, features: null, configured: true };
+    const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) return { role: null, features: null, configured: true, error: 'server', status: r.status };
     return await r.json();
   } catch {
-    return { role: null, features: null, configured: true };
+    return { role: null, features: null, configured: true, error: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'server' };
   }
+}
+
+/** Avisa quando o servidor responde "sem login" no meio do uso (sessão expirada ou senha trocada). */
+let watcherInstalled = false;
+let onExpired: (() => void) | null = null;
+export function watchSession(cb: (() => void) | null) {
+  onExpired = cb;
+  if (watcherInstalled || typeof window === 'undefined') return;
+  watcherInstalled = true;
+  const orig = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await orig(input, init);
+    try {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (res.status === 401 && /\/api\//.test(url) && !/\/api\/auth\//.test(url) && onExpired) onExpired();
+    } catch {}
+    return res;
+  };
 }
 
 export async function login(user: string, password: string): Promise<{ ok: boolean; error?: string; state?: AuthState }> {

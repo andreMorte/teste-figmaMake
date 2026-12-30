@@ -1,3 +1,5 @@
+import { LoadingScreen } from '../StatusScreens';
+import { LabLoader } from '../LabLoader';
 import React, { useState, useEffect } from 'react';
 import {
   UsabilityTest,
@@ -200,9 +202,8 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
 
   if (loading || !test) {
     return (
-      <div className="p-16 text-center text-sm font-medium text-slate-500 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
-        <div className="w-8 h-8 rounded-full border-2 border-blue-600 border-t-transparent animate-spin mx-auto mb-3" />
-        Carregando métricas do teste {testId}...
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+        <LoadingScreen fullScreen={false} label="Carregando as métricas do teste…" />
       </div>
     );
   }

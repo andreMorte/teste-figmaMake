@@ -586,9 +586,7 @@ app.get('/api/tests/:id', (req, res) => {
   if (found) {
     return res.json({ ...found, features: auth.featuresForTest(found) });
   }
-  if (serverTestsStore.length > 0) {
-    return res.json(serverTestsStore[0]);
-  }
+  // link de teste inexistente não abre outro teste no lugar
   return res.status(404).json({ error: 'Test not found' });
 });
 

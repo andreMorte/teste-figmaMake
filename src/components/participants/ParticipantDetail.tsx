@@ -1,3 +1,5 @@
+import { ErrorScreen, LoadingScreen, errorKindOf } from '../StatusScreens';
+import { LabLoader } from '../LabLoader';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ParticipantSession, TrackedEvent, UsabilityTest } from '../../types';
 import { HeatmapExplorer } from '../analytics/HeatmapExplorer';
@@ -253,8 +255,8 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
     if (view && onName) onName(view.last.participantName);
   }, [view, onName]);
 
-  if (error) return <div className="p-10 text-center text-sm text-rose-600">Não foi possível carregar: {error}</div>;
-  if (!data) return <div className="py-24 text-center text-sm text-slate-400">Carregando participante...</div>;
+  if (error) return <ErrorScreen kind={errorKindOf(undefined, error)} fullScreen={false} detail={error} onRetry={() => window.location.reload()} />;
+  if (!data) return <LoadingScreen fullScreen={false} label="Carregando o participante…" />;
   if (!view) {
     return (
       <div className="py-24 text-center space-y-3">

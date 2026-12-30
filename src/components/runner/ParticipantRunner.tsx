@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   UsabilityTest,
@@ -18,7 +19,8 @@ import {
 } from '../../services/dataService';
 import { saveScreenSnapshot } from '../../services/snapshotService';
 import { npsOf, susQuestionsOf } from '../../utils/surveyDefaults';
-import { PortoIntro } from './PortoIntro';
+import { TestIntro } from './TestIntro';
+import { ErrorScreen, ErrorKind, LoadingScreen, errorKindOf } from '../StatusScreens';
 import { pathEndScreens } from '../../utils/journey';
 import type { JourneyQuestion, TaskJourney } from '../../types';
 import {
@@ -272,6 +274,8 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
   const [lifecycle, setLifecycle] = useState<RuntimeLifecycle>('LOADING_TEST');
   const [captureSource, setCaptureSource] = useState<CaptureSourceType>('NO_CAPTURE');
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ kind: ErrorKind; status?: number } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [reloadKey, setReloadKey] = useState<number>(Date.now());
 
   // Task execution state
@@ -361,8 +365,18 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
         overrideProto = params.get('p') || params.get('proto') || params.get('prototype') || '';
       }
 
-      const t = await getTestById(testId);
+      // o participante só abre o teste do link: sem cópia local nem teste de exemplo no lugar
+      setLoadError(null);
+      let t: UsabilityTest | null = null;
+      try {
+        const r = await fetch(`/api/tests/${encodeURIComponent(testId)}`, { cache: 'no-store' });
+        if (r.ok) t = await r.json();
+        else if (!isCancelled) setLoadError({ kind: errorKindOf(r.status), status: r.status });
+      } catch (err) {
+        if (!isCancelled) setLoadError({ kind: errorKindOf(undefined, err) });
+      }
       if (isCancelled) return;
+      if (!t) return;
 
       if (t) {
         const effectiveProto = overrideProto.trim() || t.prototypeUrl || 'https://evil-chess-37482794.figma.site';
@@ -468,7 +482,7 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [testId, overridePrototypeUrl]);
+  }, [testId, overridePrototypeUrl, loadAttempt]);
 
   // Real Prototype Embed URL (Preserves direct native JavaScript & embeds Figma cleanly)
   // Protótipos web/Figma Make são carregados pelo proxy da mesma origem para injetar o SDK
@@ -1157,12 +1171,15 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 
   if (!test) {
     return (
-      <div className="min-h-screen bg-[#050505] text-[#e5e5e5] flex items-center justify-center font-mono">
-        <div className="flex items-center gap-3">
-          <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <span>Carregando teste de usabilidade...</span>
-        </div>
-      </div>
+      loadError ? (
+        <ErrorScreen
+          kind={loadError.kind}
+          detail={loadError.status ? `Código ${loadError.status}` : undefined}
+          onRetry={loadError.kind === 'notfound' ? undefined : () => setLoadAttempt((n) => n + 1)}
+        />
+      ) : (
+        <LoadingScreen label="Preparando o teste…" />
+      )
     );
   }
 
@@ -1176,7 +1193,7 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 
   return (
     <div className="min-h-screen bg-[#050505] text-[#e5e5e5] flex flex-col font-sans">
-      {showIntro && <PortoIntro ready={!!test || !!runtimeError} onDone={() => setShowIntro(false)} />}
+      {showIntro && <TestIntro ready={!!test || !!runtimeError} onDone={() => setShowIntro(false)} />}
       <style>{`@keyframes uxlabCountdown{from{width:0}to{width:100%}}.uxlab-countdown{animation-name:uxlabCountdown;animation-timing-function:linear;animation-fill-mode:forwards}`}</style>
       {/* ========================================================================= */}
       {/* 1. TELA DE ENTRADA / BOAS-VINDAS DO PARTICIPANTE */}
@@ -1300,85 +1317,20 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
           <div className="flex-1 bg-[#050505] relative flex flex-col overflow-hidden">
             {/* MAIN RUNTIME STAGE: Technical Diagnostic State OR Real Prototype Embed */}
             {(lifecycle === 'PROTOTYPE_LOAD_ERROR' || lifecycle === 'CAPTURE_BLOCKED') ? (
-              <div className="flex-1 flex items-center justify-center p-6 bg-[#07080e] text-[#eee] font-mono">
-                <div className="max-w-xl w-full bg-[#0d0e17] border-2 border-rose-600/40 rounded-2xl p-6 sm:p-8 space-y-5 shadow-2xl animate-in zoom-in-95">
-                  <div className="flex items-center gap-3 text-rose-400 font-bold">
-                    <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center shrink-0">
-                      <AlertTriangle className="w-6 h-6 text-rose-400" />
-                    </div>
-                    <div>
-                      <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
-                        Não foi possível carregar o protótipo navegável neste contexto.
-                      </h2>
-                      <span className="text-[11px] text-rose-300">Diagnóstico Técnico Real • Sem Interfaces Sintéticas</span>
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-black/70 border border-[#232738] space-y-2.5 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[#888] shrink-0">URL Utilizada:</span>
-                      <span className="text-blue-400 font-mono text-right truncate max-w-xs">{test.prototypeUrl}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#888]">Status do Carregamento:</span>
-                      <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 text-[10px] font-bold">
-                        {lifecycle}
-                      </span>
-                    </div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[#888] shrink-0">Tipo de Erro Detectado:</span>
-                      <span className="text-amber-300 text-right">Restrição de segurança (CORS / X-Frame-Options) ou indisponibilidade</span>
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-[#111320] border border-[#232738] space-y-2 text-xs">
-                    <span className="font-bold text-slate-300 uppercase tracking-wider text-[11px] block">Orientação Técnica:</span>
-                    <ul className="space-y-1.5 text-[#aaa] font-sans list-disc list-inside">
-                      <li>O protótipo informado não pôde ser renderizado no frame deste navegador devido a restrições de cabeçalhos de segurança do servidor de origem.</li>
-                      <li>O UX Test Lab <strong>recusa expressamente</strong> criar interfaces sintéticas, mocks ou réplicas visuais.</li>
-                      <li>Você pode abrir o protótipo real diretamente no navegador para testá-lo sem restrições de incorporação.</li>
-                    </ul>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
-                    <a
-                      href={test.prototypeUrl}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="w-full sm:flex-1 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md text-center"
-                    >
-                      <span>Abrir Protótipo Original em Nova Aba</span>
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIframeLoaded(false);
-                        setLifecycle('LOADING_PROTOTYPE');
-                        setRuntimeError(null);
-                        setReloadKey(Date.now());
-                        setPipelineSteps((prev) =>
-                          prev.map((s) => (s.step === 3 || s.step === 4 ? { ...s, status: 'running', detail: 'Tentando recarregar protótipo real...' } : s))
-                        );
-                      }}
-                      className="w-full sm:w-auto px-4 py-3 rounded-xl bg-[#1a1c28] hover:bg-[#25283a] text-white text-xs font-bold border border-[#333852] flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Tentar Novamente</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTempPrototypeUrl(test.prototypeUrl);
-                        setShowEditUrlModal(true);
-                      }}
-                      className="w-full sm:w-auto px-4 py-3 rounded-xl bg-[#1a1c28] hover:bg-[#25283a] text-slate-300 hover:text-white text-xs font-bold border border-[#333852] flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Settings2 className="w-3.5 h-3.5" />
-                      <span>Alterar URL</span>
-                    </button>
-                  </div>
-                </div>
+              <div className="flex-1 overflow-auto bg-white">
+                <ErrorScreen
+                  kind={typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'generic'}
+                  fullScreen={false}
+                  title="Não conseguimos abrir o protótipo"
+                  message="Pode ser a internet ou o site do protótipo fora do ar. Tente de novo; se continuar, avise quem enviou o link."
+                  detail={runtimeError ? runtimeError.slice(0, 160) : undefined}
+                  onRetry={() => {
+                    setIframeLoaded(false);
+                    setLifecycle('LOADING_PROTOTYPE');
+                    setRuntimeError(null);
+                    setReloadKey(Date.now());
+                  }}
+                />
               </div>
             ) : !test.prototypeUrl ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[#888] font-mono">
@@ -1401,24 +1353,13 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
             ) : (
               <div className="flex-1 w-full h-full relative bg-[#07080e]">
                 {!iframeLoaded && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-[#07080e] text-[#888] font-mono text-xs z-10 p-4 text-center">
-                    <div className="flex flex-col items-center gap-3 max-w-md">
-                      <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                      <div className="text-white font-bold text-sm">Carregando Protótipo Real...</div>
-                      <div className="text-[11px] text-blue-400 font-mono break-all">{test.prototypeUrl}</div>
-                      <div className="text-[10px] text-[#777] font-sans">
-                        Executando a aplicação original com JavaScript nativo e suporte completo a interações.
-                      </div>
-                      <a
-                        href={test.prototypeUrl}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="mt-2 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                      >
-                        <span>Abrir URL em Nova Aba</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
+                  <div className="absolute inset-0 z-10 bg-white overflow-auto">
+                    <LoadingScreen
+                      fullScreen={false}
+                      label="Carregando o protótipo…"
+                      slowAfterMs={8000}
+                      slowText="O protótipo está levando um pouco mais para abrir. Pode ser a internet ou o site do protótipo; ele continua carregando."
+                    />
                   </div>
                 )}
 
@@ -1529,7 +1470,7 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
                         ))}
                         {aiLoading && (
                           <div className="mr-6 px-2.5 py-2 rounded-lg bg-violet-100 text-[11px] text-violet-700 inline-flex items-center gap-1.5">
-                            <span className="w-3 h-3 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" /> Pensando…
+                            <LabLoader size={12} className="text-violet-500" /> Pensando…
                           </div>
                         )}
                       </div>
@@ -1669,14 +1610,14 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
                     className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm flex items-center justify-center gap-2 transition-all"
                   >
                     {startingJourney ? (
-                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <LabLoader size={16} className="text-white" />
                     ) : (
                       <Play className="w-4 h-4 fill-current" />
                     )}
                     <span>Iniciar teste</span>
                   </button>
                   {!iframeLoaded && (
-                    <p className="text-[11px] text-slate-500 text-center">Carregando o protótipo...</p>
+                    <p className="text-[11px] text-slate-500 flex items-center justify-center gap-1.5"><LabLoader size={16} className="text-slate-700" /> Carregando o protótipo…</p>
                   )}
                 </div>
               </form>
@@ -1686,7 +1627,7 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
           {analyzingJourney && (
             <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-sans" data-analyzing-journey>
               <div className="max-w-sm w-full bg-white rounded-2xl shadow-2xl p-6 text-center space-y-3 text-slate-800">
-                <Loader2 className="w-8 h-8 mx-auto text-blue-600 animate-spin" />
+                <LabLoader size={56} className="mx-auto block text-slate-800" />
                 <div className="font-semibold">Preparando as perguntas finais…</div>
                 <p className="text-sm text-slate-500">Leva só alguns segundos.</p>
               </div>
