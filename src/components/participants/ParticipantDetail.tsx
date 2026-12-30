@@ -25,6 +25,7 @@ import {
   Video
 } from 'lucide-react';
 import { SessionReplay } from './SessionReplay';
+import { matchPath, taskPaths } from '../../utils/journey';
 
 interface ParticipantDetailProps {
   testId: string;
@@ -76,6 +77,8 @@ interface TaskBlock {
   difficulties: string[];
   aiHelps: { q: string; a: string; screen?: string }[];
   ideal: boolean | null;
+  pathLabel?: string; // qual caminho mapeado a pessoa seguiu
+  pathKind?: 'principal' | 'alternativo' | 'proprio';
 }
 
 export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, participantKey, onBack, onOpenParticipant, onName }) => {
@@ -156,6 +159,8 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
       const endTime = end ? ts(end) : evs.length ? ts(evs[evs.length - 1]) : 0;
       const duration = end?.durationMs ? end.durationMs / 1000 : start && endTime ? (endTime - ts(start)) / 1000 : 0;
       const expected = (task.expectedPath || []).filter((id) => mappedIds.has(id)).length ? task.expectedPath : [];
+      // telas de qualquer caminho válido (principal + alternativos) não contam como desvio
+      const validIds = new Set(taskPaths(task, test.ignoredScreens || []).flatMap((p) => p.steps.map((x) => x.screenId)));
 
       // passos: cada entrada em um cenário
       const entries = evs.filter((e) => (e.eventType === 'SCREEN_VIEW' || e.eventType === 'TASK_START') && e.currentScreen && !IGNORE_SCREENS.test(e.currentScreen));
@@ -176,14 +181,17 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
           clicks: clicks.length,
           deadClicks: dead,
           trigger: (e.metadata as any)?.trigger,
-          offPath: expected.length > 0 && !expected.includes(e.currentScreen),
+          offPath: expected.length > 0 && !validIds.has(e.currentScreen),
           revisit: seen.has(e.currentScreen),
           image: imageOf(e.currentScreen)
         });
         seen.add(e.currentScreen);
       });
       const path = steps.map((s) => s.screenId);
+      const matched = expected.length ? matchPath(task, path, test.ignoredScreens || []) : null;
       return {
+        pathLabel: matched ? matched.label : success && expected.length ? 'Caminho próprio' : undefined,
+        pathKind: matched ? matched.kind : success && expected.length ? ('proprio' as const) : undefined,
         taskId: task.id,
         title: task.title,
         outcome,
@@ -207,6 +215,8 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
     const last = sessions[sessions.length - 1];
     const sus = data.susResponses?.find((r) => sessionIds.includes(r.sessionId));
     const custom = allEvents.filter((e) => e.eventType === 'CUSTOM_SURVEY_END').map((e) => (e.metadata as any)?.answers || {})[0] || {};
+    const journeyQuestions: { id: string; question: string; reason?: string; answer?: string | number; engine?: string }[] =
+      allEvents.filter((e) => e.eventType === 'CUSTOM_SURVEY_END').map((e) => (e.metadata as any)?.journeyQuestions || [])[0] || [];
     const susComment = allEvents.filter((e) => e.eventType === 'SUS_COMPLETE').map((e) => (e.metadata as any)?.comment).find(Boolean);
     const viewport = allEvents.find((e) => (e.metadata as any)?.docWidth)?.metadata as any;
     const totalSession = sessions.reduce((a, s) => a + Math.max(0, (sessionEnd(s) - new Date(s.startTime).getTime()) / 1000), 0);
@@ -230,6 +240,7 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
       susAnswers: sus?.answers,
       susComment,
       custom,
+      journeyQuestions,
       width: viewport?.docWidth ? Math.round(viewport.docWidth) : undefined,
       status: sessions.some((s) => s.status === 'Concluído') ? 'Concluiu' : sessions.some((s) => s.status === 'Abandonado') ? 'Saiu antes de terminar' : 'Em andamento'
     };
@@ -359,7 +370,7 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
         <div className="flex flex-wrap gap-1 p-1 rounded-2xl bg-white border border-slate-200 shadow-xs w-fit max-w-full">
           {[
             { key: 'jornada' as const, label: 'Jornada e prints', icon: Flag, count: view.tasks.length },
-            { key: 'respostas' as const, label: 'Respostas', icon: MessageSquareText, count: ((view.test.customQuestions || []).filter((q) => view.custom[q.id] !== undefined && view.custom[q.id] !== '').length + (view.custom.NPS !== undefined && view.custom.NPS !== '' ? 1 : 0) + (view.susAnswers ? 1 : 0)) },
+            { key: 'respostas' as const, label: 'Respostas', icon: MessageSquareText, count: (view.journeyQuestions.filter((q) => (q.answer ?? view.custom[q.id]) !== undefined && (q.answer ?? view.custom[q.id]) !== '').length + (view.test.customQuestions || []).filter((q) => view.custom[q.id] !== undefined && view.custom[q.id] !== '').length + (view.custom.NPS !== undefined && view.custom.NPS !== '' ? 1 : 0) + (view.susAnswers ? 1 : 0)) },
             ...((view.test.moderation === 'unmoderated' || helps.length > 0) ? [{ key: 'ia' as const, label: 'Ajuda da IA', icon: Sparkles, count: helps.length }] : []),
             { key: 'mapa' as const, label: 'Mapa de calor', icon: MousePointerClick, count: undefined as number | undefined },
             { key: 'gravacao' as const, label: 'Gravação', icon: Video, count: undefined as number | undefined }
@@ -486,7 +497,16 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
                 <div className="flex items-center gap-2 text-xs">
                   {outcomeChip(task.outcome)}
                   <span className="inline-flex items-center gap-1 text-slate-500"><Clock className="w-3.5 h-3.5" /> {fmt(task.duration)}</span>
-                  {task.ideal !== null && (
+                  {task.pathLabel && ((view.test.tasks.find((t) => t.id === task.taskId)?.alternativePaths || []).some((p) => p.steps.length) || task.pathKind === 'proprio') ? (
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-semibold ${
+                        task.pathKind === 'principal' ? 'bg-blue-50 text-blue-700' : task.pathKind === 'alternativo' ? 'bg-violet-50 text-violet-700' : 'bg-amber-50 text-amber-700'
+                      }`}
+                      data-path-label
+                    >
+                      {task.pathLabel}
+                    </span>
+                  ) : task.ideal !== null && (
                     <span className={`px-2 py-0.5 rounded-full font-semibold ${task.ideal ? 'bg-blue-50 text-blue-700' : 'bg-violet-50 text-violet-700'}`}>
                       {task.ideal ? 'Caminho ideal' : 'Caminho diferente do ideal'}
                     </span>
@@ -569,6 +589,28 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
       {/* Respostas */}
       {tab === 'respostas' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          {view.journeyQuestions.length > 0 && (
+            <div className="rounded-2xl bg-white border border-violet-200 p-5 space-y-4 lg:col-span-2" data-journey-answers>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Sparkles className="w-4 h-4 text-violet-600" /> Perguntas sobre o caminho
+                <span className="text-xs font-normal text-slate-500">· a IA acrescentou depois de acompanhar a jornada</span>
+              </div>
+              {view.journeyQuestions.map((q) => {
+                const a = q.answer ?? view.custom[q.id];
+                return (
+                  <div key={q.id} className="space-y-1.5">
+                    <div className="text-sm text-slate-800 font-medium">{q.question}</div>
+                    {q.reason && <div className="text-[11px] text-violet-700">Por que perguntou: {q.reason}</div>}
+                    {a === undefined || a === '' ? (
+                      <div className="text-sm text-slate-300">Sem resposta</div>
+                    ) : (
+                      <div className="text-sm text-slate-900 bg-slate-50 rounded-xl px-3 py-2">“{String(a)}”</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {(view.test.customQuestions || []).length > 0 && (
             <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><MessageSquareText className="w-4 h-4 text-blue-600" /> Perguntas do teste</div>

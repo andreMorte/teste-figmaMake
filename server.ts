@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import { collectQualitative, hashInput, analyzeQualitative, aiEngine, aiStatus, aiText, QualResult } from './qualitative';
 import { registerVisualRoutes } from './visual';
 import { registerRecordingRoutes } from './recordings';
+import { buildJourneys, journeyBrief, journeyInterest, localJourneyQuestions } from './src/utils/journey';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -140,6 +141,23 @@ function cleanTestPaths(test: any) {
     }
     task.expectedPath = kept.map((k) => k.screenId);
     if (task.expectedPathDetails) task.expectedPathDetails = kept.filter((k) => k.screenName !== undefined || k.trigger !== undefined);
+    // caminhos alternativos: mesma limpeza das telas de transição
+    if (Array.isArray(task.alternativePaths)) {
+      task.alternativePaths = task.alternativePaths.map((p: any) => {
+        const out: any[] = [];
+        let c: string | undefined;
+        for (const st of p.steps || []) {
+          if (empty.has(st.screenId)) {
+            c = c || st.trigger;
+            continue;
+          }
+          if (out.length && out[out.length - 1].screenId === st.screenId) continue;
+          out.push(c && !st.trigger ? { ...st, trigger: c } : st);
+          c = undefined;
+        }
+        return { ...p, steps: out };
+      });
+    }
   });
   return test;
 }
@@ -1539,6 +1557,78 @@ Responda SOMENTE com JSON válido neste formato:
   } catch (err: any) {
     console.warn('[IA] avaliação de hipóteses falhou:', String(err?.message || err).slice(0, 160));
     return res.json({ ...local(), aiError: String(err?.message || err).slice(0, 200) });
+  }
+});
+
+// Perguntas sobre o caminho: no fim das tarefas a IA lê a jornada inteira (telas, caminho
+// principal x alternativos, desvios, voltas, ajuda) e acrescenta até 2 perguntas qualitativas.
+const journeyQCache = new Map<string, any>();
+app.post('/api/sessions/:sid/journey-questions', async (req, res) => {
+  const { sid } = req.params;
+  const session = serverSessionsStore.find((s) => s.sessionId === sid);
+  const test = session && serverTestsStore.find((t) => t.id === session.testId);
+  if (!session || !test) return res.status(404).json({ error: 'Sessão não encontrada' });
+  if (journeyQCache.has(sid) && req.query.refresh !== '1') return res.json(journeyQCache.get(sid));
+  const max = 2;
+  const events = serverEventsStore.filter((e) => e.sessionId === sid);
+  const journeys = buildJourneys(test, events);
+  const local = localJourneyQuestions(journeys, max);
+  const done = (body: any) => {
+    journeyQCache.set(sid, body);
+    if (journeyQCache.size > 500) journeyQCache.delete(journeyQCache.keys().next().value as string);
+    return res.json(body);
+  };
+  const interesting = journeys.some((j) => journeyInterest(j) >= 2);
+  if (!aiEngine() || !journeys.length) return done({ engine: 'local', journeys, questions: local });
+
+  const prompt = `Você é um pesquisador de UX experiente acompanhando um teste de usabilidade de um protótipo usado por corretores de seguros.
+A pessoa acabou de fazer as tarefas. Abaixo está a jornada dela em cada tarefa, comparada aos caminhos que o pesquisador mapeou (o principal e os alternativos).
+
+${journeyBrief(test, journeys)}
+
+Escolha de 0 a ${max} perguntas abertas para fazer AGORA à pessoa, sobre os momentos mais reveladores da jornada:
+- por que escolheu um caminho alternativo ou um caminho próprio;
+- o que esperava encontrar numa tela fora do caminho;
+- por que voltou, hesitou, pediu ajuda ou desistiu.
+${interesting ? '' : 'A jornada foi direta pelo caminho principal; só pergunte se houver algo de fato revelador (pode devolver lista vazia).\n'}
+REGRAS:
+- Português do Brasil, tom amigável, falando com "você", até 200 caracteres, uma pergunta por item, terminando com "?".
+- Cite telas só pelos nomes exatamente como aparecem acima, entre aspas “ ”. Não invente telas, botões ou fatos.
+- Perguntas abertas e neutras: não sugira a resposta, não use "não achou que…", não julgue.
+- Não repita a mesma tarefa em duas perguntas, a menos que só uma tarefa tenha algo relevante.
+Responda SOMENTE com JSON: {"questions":[{"taskId":"<id da tarefa>","question":"...","reason":"o fato da jornada que motivou (curto, para o pesquisador)"}]}`;
+  try {
+    const { text, model } = await aiText(prompt, 12000, 0.5);
+    const m = text.match(/\{[\s\S]*\}/);
+    const parsed = m ? JSON.parse(m[0]) : { questions: [] };
+    const norm = (x: string) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    const known = new Set<string>();
+    journeys.forEach((j) => j.visited.forEach((v) => known.add(norm(v.screenName))));
+    test.tasks.forEach((t: any) => [...(t.expectedPathDetails || []), ...(t.alternativePaths || []).flatMap((p: any) => p.steps || [])].forEach((s: any) => known.add(norm(s.screenName))));
+    test.tasks.forEach((t: any) => known.add(norm(t.title)));
+    const taskIds = new Set(journeys.map((j) => j.taskId));
+    const ok = (q: any) => {
+      const question = String(q?.question || '').trim();
+      if (question.length < 12 || question.length > 260 || !question.endsWith('?')) return false;
+      const cited = [...question.matchAll(/[“"]([^”"]{2,80})[”"]/g)].map((x) => norm(x[1]));
+      return cited.every((c) => known.has(c));
+    };
+    const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
+      .filter(ok)
+      .slice(0, max)
+      .map((q: any, i: number) => ({
+        id: `AI_Q${i + 1}`,
+        question: String(q.question).trim(),
+        reason: String(q.reason || '').slice(0, 200),
+        taskId: taskIds.has(q.taskId) ? q.taskId : undefined,
+        engine: 'ia'
+      }));
+    // a IA devolveu algo fora das regras: fica com as perguntas tiradas direto da jornada
+    if (!questions.length && interesting) return done({ engine: 'local', model, journeys, questions: local });
+    return done({ engine: 'ia', model, journeys, questions });
+  } catch (err: any) {
+    console.warn('[IA] perguntas da jornada falharam:', String(err?.message || err).slice(0, 160));
+    return done({ engine: 'local', journeys, questions: local, aiError: String(err?.message || err).slice(0, 200) });
   }
 });
 

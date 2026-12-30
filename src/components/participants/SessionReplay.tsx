@@ -469,6 +469,7 @@ export const SessionReplay: React.FC<Props> = ({ test, sessions, events, partici
                     >
                       {t.outcome === 'success' ? 'Concluída' : t.outcome === 'abandon' ? 'Desistiu' : 'Não terminou'}
                     </span>
+                    {t.pathLabel && <span className="px-1.5 py-0.5 rounded-full bg-violet-50 text-violet-700 text-[10px] font-semibold" data-path-label>{t.pathLabel}</span>}
                   </div>
                   {t.steps.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-1">

@@ -1,4 +1,5 @@
 // Gravações das sessões (replay): baixar, descomprimir no navegador, marcadores e arquivo para guardar.
+import { matchPath } from './journey';
 import type { TrackedEvent, UsabilityTest } from '../types';
 
 export type RecordingChunk = { seq: string; started: number; ended: number; events: number; data: string };
@@ -109,6 +110,7 @@ export type TaskSegment = {
   start: number;
   end: number | null;
   outcome: 'success' | 'abandon' | 'open';
+  pathLabel?: string; // caminho mapeado seguido (quando a tarefa tem alternativos)
   steps: TaskStep[];
   screens: { screenId: string; name: string; t: number }[];
 };
@@ -149,7 +151,9 @@ export function buildTaskSegments(test: UsabilityTest | undefined, events: Track
       const hit = screens.find((x) => x.screenId === id);
       return { screenId: id, name: names.get(id) || id, reachedAt: hit ? hit.t : null };
     });
+    const matched = (task.alternativePaths || []).some((p) => p.steps.length) ? matchPath(task, screens.map((x) => x.screenId), test.ignoredScreens || []) : null;
     out.push({
+      pathLabel: matched ? matched.label : undefined,
       index,
       taskId: task.id,
       title: task.title,
@@ -275,7 +279,7 @@ fl.innerHTML='<button style="background:'+(ok?'#10b981':'#f43f5e')+'" aria-label
 fl.firstChild.onclick=function(){go(Math.max(0,off-2500));};tl.appendChild(fl);}
 var card=document.createElement('div');card.className='task';card.id='task'+t.index;
 var steps=(t.steps||[]).map(function(s){return '<span class="'+(s.reachedAt==null?'miss':'')+'" data-t="'+(s.reachedAt==null?'':s.reachedAt)+'">'+esc(s.name)+'</span>';}).join('<span style="border:0;padding:0;color:#cbd5e1">→</span>');
-card.innerHTML='<h4><span style="display:inline-block;width:20px;height:20px;border-radius:10px;background:'+c+';color:#fff;text-align:center;font-size:12px;line-height:20px;margin-right:6px">'+(t.index+1)+'</span>'+esc(t.title)+' <small style="font-weight:600;color:'+(t.outcome==='success'?'#047857':t.outcome==='abandon'?'#be123c':'#64748b')+'">· '+(t.outcome==='success'?'Concluída':t.outcome==='abandon'?'Desistiu':'Não terminou')+'</small></h4>'+(t.instruction?'<p>'+esc(t.instruction)+'</p>':'')+(steps?'<div class="steps">'+steps+'</div>':'')+'<div class="tk" style="margin-top:6px"><a data-go="'+(t.start-start)+'">▶ Início '+clock(t.start-start)+'</a>'+(t.end!=null?'<a data-go="'+Math.max(0,t.end-start-2500)+'" style="color:'+(t.outcome==='success'?'#047857':'#be123c')+'">'+(t.outcome==='success'?'✓':'✕')+' Fim '+clock(t.end-start)+'</a><span style="font-size:11px;color:#64748b">durou '+clock(t.end-t.start)+'</span>':'')+'</div>';
+card.innerHTML='<h4><span style="display:inline-block;width:20px;height:20px;border-radius:10px;background:'+c+';color:#fff;text-align:center;font-size:12px;line-height:20px;margin-right:6px">'+(t.index+1)+'</span>'+esc(t.title)+' <small style="font-weight:600;color:'+(t.outcome==='success'?'#047857':t.outcome==='abandon'?'#be123c':'#64748b')+'">· '+(t.outcome==='success'?'Concluída':t.outcome==='abandon'?'Desistiu':'Não terminou')+'</small>'+(t.pathLabel?' <small style="font-weight:600;color:#6d28d9;background:#f5f3ff;padding:1px 6px;border-radius:9px">'+esc(t.pathLabel)+'</small>':'')+'</h4>'+(t.instruction?'<p>'+esc(t.instruction)+'</p>':'')+(steps?'<div class="steps">'+steps+'</div>':'')+'<div class="tk" style="margin-top:6px"><a data-go="'+(t.start-start)+'">▶ Início '+clock(t.start-start)+'</a>'+(t.end!=null?'<a data-go="'+Math.max(0,t.end-start-2500)+'" style="color:'+(t.outcome==='success'?'#047857':'#be123c')+'">'+(t.outcome==='success'?'✓':'✕')+' Fim '+clock(t.end-start)+'</a><span style="font-size:11px;color:#64748b">durou '+clock(t.end-t.start)+'</span>':'')+'</div>';
 box.appendChild(card);});
 box.querySelectorAll('[data-go]').forEach(function(a){a.onclick=function(){go(Number(a.getAttribute('data-go')));};});}
 function go(t){if(!rp)return;if(playing)rp.play(t);else rp.pause(t);}

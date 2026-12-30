@@ -48,6 +48,21 @@ export function getTaskSteps(task: TestTask, screens: MappedScreen[] = []): Expe
   });
 }
 
+/** Passos de um caminho da tarefa: 0 = principal, 1..n = alternativos. */
+export function getPathSteps(task: TestTask, pathIdx: number, screens: MappedScreen[] = []): ExpectedPathStep[] {
+  if (!pathIdx) return getTaskSteps(task, screens);
+  const alt = (task.alternativePaths || [])[pathIdx - 1];
+  return (alt?.steps || []).map((st) => ({ ...st, screenName: screens.find((s) => s.screenId === st.screenId)?.screenName || st.screenName }));
+}
+
+export function withPathSteps(task: TestTask, pathIdx: number, steps: ExpectedPathStep[]): TestTask {
+  if (!pathIdx) return withTaskSteps(task, steps);
+  const alts = [...(task.alternativePaths || [])];
+  if (!alts[pathIdx - 1]) return task;
+  alts[pathIdx - 1] = { ...alts[pathIdx - 1], steps };
+  return { ...task, alternativePaths: alts };
+}
+
 export function withTaskSteps(task: TestTask, steps: ExpectedPathStep[]): TestTask {
   return {
     ...task,
@@ -76,14 +91,16 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [current, setCurrent] = useState<MappedScreen | null>(null);
   const [recording, setRecording] = useState(false);
+  const [activePath, setActivePath] = useState(0); // 0 = caminho principal; 1..n = alternativos
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [expandedScreen, setExpandedScreen] = useState<string | null>(null);
   const [transitions, setTransitions] = useState<{ from?: string; to: string; trigger?: string; at: string }[]>([]);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   // Refs para o listener de postMessage enxergar o estado mais recente
-  const stateRef = useRef({ tasks, screens, activeTaskIndex, recording });
-  stateRef.current = { tasks, screens, activeTaskIndex, recording };
+  const stateRef = useRef({ tasks, screens, activeTaskIndex, recording, activePath });
+  stateRef.current = { tasks, screens, activeTaskIndex, recording, activePath };
+  useEffect(() => setActivePath(0), [activeTaskIndex]);
 
   const canInstrument = canInstrumentPrototype(loadedUrl);
   const iframeSrc = useMemo(
@@ -92,11 +109,14 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
   );
 
   const activeTask = tasks[activeTaskIndex];
-  const steps = activeTask ? getTaskSteps(activeTask, screens) : [];
+  const alternatives = activeTask?.alternativePaths || [];
+  const pathIdx = activePath > alternatives.length ? 0 : activePath;
+  const steps = activeTask ? getPathSteps(activeTask, pathIdx, screens) : [];
+  const principalEnd = activeTask ? getTaskSteps(activeTask, screens).slice(-1)[0] : undefined;
 
   const setSteps = (taskIdx: number, newSteps: ExpectedPathStep[]) => {
-    const { tasks: latest } = stateRef.current;
-    const updated = latest.map((t, i) => (i === taskIdx ? withTaskSteps(t, newSteps) : t));
+    const { tasks: latest, activePath: p } = stateRef.current;
+    const updated = latest.map((t, i) => (i === taskIdx ? withPathSteps(t, p, newSteps) : t));
     stateRef.current.tasks = updated;
     onTasksChange(updated);
   };
@@ -165,9 +185,9 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
           ...prev
         ].slice(0, 40));
 
-        const { recording: isRec, activeTaskIndex: taskIdx, tasks: latestTasks, screens: latestScreens } = stateRef.current;
+        const { recording: isRec, activeTaskIndex: taskIdx, tasks: latestTasks, screens: latestScreens, activePath: p } = stateRef.current;
         if (isRec && latestTasks[taskIdx]) {
-          const currentSteps = getTaskSteps(latestTasks[taskIdx], latestScreens);
+          const currentSteps = getPathSteps(latestTasks[taskIdx], p, latestScreens);
           if (currentSteps[currentSteps.length - 1]?.screenId !== data.screenId) {
             setSteps(taskIdx, [
               ...currentSteps,
@@ -212,7 +232,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
     }
     // ao começar a gravar, o cenário atual vira o primeiro passo (se o caminho estiver vazio)
     if (activeTask && current) {
-      let currentSteps = getTaskSteps(activeTask, screens);
+      let currentSteps = getPathSteps(activeTask, pathIdx, screens);
       // caminho com apenas nomes de exemplo (nenhum cenário mapeado) é substituído pela gravação
       const hasMappedStep = currentSteps.some((st) => screens.some((sc) => sc.screenId === st.screenId));
       if (!hasMappedStep) currentSteps = [];
@@ -226,6 +246,36 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
   };
 
   const clearPath = () => setSteps(activeTaskIndex, []);
+
+  const addAlternative = () => {
+    if (!activeTask) return;
+    setRecording(false);
+    const alts = [...(activeTask.alternativePaths || []), { id: `ALT-${Date.now().toString(36)}`, steps: [] }];
+    const updated = stateRef.current.tasks.map((t, i) => (i === activeTaskIndex ? { ...t, alternativePaths: alts } : t));
+    stateRef.current.tasks = updated;
+    stateRef.current.activePath = alts.length;
+    onTasksChange(updated);
+    setActivePath(alts.length);
+  };
+
+  const removeAlternative = (idx: number) => {
+    if (!activeTask || idx < 1) return;
+    setRecording(false);
+    const alts = (activeTask.alternativePaths || []).filter((_, i) => i !== idx - 1);
+    const updated = stateRef.current.tasks.map((t, i) => (i === activeTaskIndex ? { ...t, alternativePaths: alts } : t));
+    stateRef.current.tasks = updated;
+    onTasksChange(updated);
+    setActivePath(0);
+  };
+
+  const renameAlternative = (idx: number, label: string) => {
+    if (!activeTask || idx < 1) return;
+    const alts = [...(activeTask.alternativePaths || [])];
+    alts[idx - 1] = { ...alts[idx - 1], label };
+    const updated = stateRef.current.tasks.map((t, i) => (i === activeTaskIndex ? { ...t, alternativePaths: alts } : t));
+    stateRef.current.tasks = updated;
+    onTasksChange(updated);
+  };
 
   const addScreenToPath = (screen: MappedScreen) => {
     setSteps(activeTaskIndex, [...steps, { screenId: screen.screenId, screenName: screen.screenName }]);
@@ -246,11 +296,12 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
     stateRef.current.screens = next;
     onScreensChange(next);
     // mantém os nomes dos passos sincronizados
-    const updatedTasks = tasks.map((t) =>
-      t.expectedPathDetails
-        ? { ...t, expectedPathDetails: t.expectedPathDetails.map((d) => (d.screenId === screenId ? { ...d, screenName: name } : d)) }
-        : t
-    );
+    const rn = (d: ExpectedPathStep) => (d.screenId === screenId ? { ...d, screenName: name } : d);
+    const updatedTasks = tasks.map((t) => ({
+      ...t,
+      ...(t.expectedPathDetails ? { expectedPathDetails: t.expectedPathDetails.map(rn) } : {}),
+      ...(t.alternativePaths ? { alternativePaths: t.alternativePaths.map((p) => ({ ...p, steps: p.steps.map(rn) })) } : {})
+    }));
     stateRef.current.tasks = updatedTasks;
     onTasksChange(updatedTasks);
   };
@@ -393,6 +444,56 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
                 ))}
               </div>
               {activeTask && <div className="text-slate-800 font-semibold leading-snug">{activeTask.title}</div>}
+              {activeTask && (
+                <div className="space-y-1.5" data-path-tabs>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[{ i: 0, label: 'Principal' }, ...alternatives.map((a, k) => ({ i: k + 1, label: `Alternativo ${k + 1}` }))].map(({ i, label }) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setRecording(false);
+                          setActivePath(i);
+                        }}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                          i === pathIdx ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:border-violet-300'
+                        }`}
+                        title={i === 0 ? 'Caminho principal' : alternatives[i - 1]?.label || label}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={addAlternative}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold border border-dashed border-violet-300 text-violet-700 hover:bg-violet-50 flex items-center gap-0.5"
+                      title="Outro jeito válido de cumprir a mesma tarefa"
+                    >
+                      <Plus className="w-3 h-3" /> Outro caminho
+                    </button>
+                  </div>
+                  {pathIdx > 0 && (
+                    <div className="rounded-lg bg-violet-50 border border-violet-200 p-2 space-y-1.5 text-[11px] text-violet-900 leading-snug">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={alternatives[pathIdx - 1]?.label || ''}
+                          onChange={(e) => renameAlternative(pathIdx, e.target.value)}
+                          placeholder={`Nome (ex.: pelo menu lateral)`}
+                          className="flex-1 px-2 py-1 rounded-md bg-white border border-violet-200 focus:border-violet-500 outline-none text-slate-800"
+                        />
+                        <button type="button" onClick={() => removeAlternative(pathIdx)} className="p-1 text-violet-400 hover:text-rose-500" title="Excluir este caminho">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div>
+                        Volte o protótipo para a tela de partida da tarefa (botão recarregar) e grave o outro jeito de chegar
+                        {principalEnd ? <> em <b>{principalEnd.screenName}</b></> : ' ao mesmo fim'}. Quem seguir este caminho também conclui a tarefa, e a IA pergunta no fim por que ele foi escolhido.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -403,7 +504,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
                   }`}
                 >
                   {recording ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {recording ? 'Parar gravação' : 'Gravar caminho desta tarefa'}
+                  {recording ? 'Parar gravação' : pathIdx ? `Gravar caminho alternativo ${pathIdx}` : 'Gravar caminho desta tarefa'}
                 </button>
                 <button
                   type="button"
@@ -428,7 +529,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-blue-600" />
-                    Caminho esperado
+                    {pathIdx ? alternatives[pathIdx - 1]?.label?.trim() || `Caminho alternativo ${pathIdx}` : 'Caminho esperado'}
                   </span>
                   <span className="text-slate-500">{steps.length} passo(s)</span>
                 </div>

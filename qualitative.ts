@@ -91,6 +91,12 @@ export function collectQualitative(test: any, sessions: any[], events: any[], su
         const text = q.type === 'likert_scale' ? `${v} de 5` : String(v).trim();
         push({ ...who, source: 'pergunta', questionId: q.id, question: q.question, questionType: q.type, text, value: q.type === 'likert_scale' ? Number(v) : String(v) });
       }
+      // perguntas que a IA acrescentou sobre o caminho escolhido
+      for (const q of Array.isArray(meta.journeyQuestions) ? meta.journeyQuestions : []) {
+        const v = meta.answers[q.id] ?? q.answer;
+        if (v === undefined || v === null || String(v).trim() === '') continue;
+        push({ ...who, source: 'pergunta', questionId: `${q.id}:${e.sessionId}`, question: `Sobre o caminho: ${q.question}`, questionType: 'open_text', text: String(v).trim(), value: String(v) });
+      }
       const nps = meta.answers.NPS;
       if (nps !== undefined && nps !== null && String(nps).trim() !== '') {
         const max = Number(meta.answers.NPS_MAX) || Number(test.npsConfig?.scaleMax) || 10;

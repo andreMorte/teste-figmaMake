@@ -86,6 +86,7 @@ export interface TestTask {
   instruction: string;
   expectedPath: string[]; // Screen keys in sequence
   expectedPathDetails?: ExpectedPathStep[]; // Detalhe de cada troca de cenário (mapeador)
+  alternativePaths?: AlternativePath[]; // outros jeitos válidos de cumprir a mesma tarefa
   successCriteria: string;
   errorCriteria: string;
 }
@@ -112,6 +113,40 @@ export interface ExpectedPathStep {
   screenId: string;
   screenName: string;
   trigger?: string; // ação que levou a este cenário (ex.: clique em "Nova cotação")
+}
+
+/** Outro caminho válido para a mesma tarefa (ex.: pelo menu em vez do atalho da home). */
+export interface AlternativePath {
+  id: string;
+  label?: string;
+  steps: ExpectedPathStep[];
+}
+
+/** Como a pessoa percorreu uma tarefa, comparado aos caminhos mapeados. */
+export interface TaskJourney {
+  taskId: string;
+  taskIndex: number;
+  title: string;
+  outcome: 'success' | 'abandon' | 'open';
+  durationSec: number;
+  visited: { screenId: string; screenName: string; trigger?: string }[];
+  matchedPath: 'principal' | 'alternativo' | 'proprio' | 'nenhum';
+  matchedLabel: string; // "Caminho principal", "Caminho alternativo 1", "Caminho próprio"
+  divergedAt?: string; // primeira tela do caminho seguido que não está no principal
+  offPathScreens: string[]; // nomes de telas fora de todos os caminhos mapeados
+  backtracks: number; // vezes que voltou a uma tela já vista
+  extraSteps: number; // passos a mais que o caminho mapeado mais curto
+  helpRequests: number;
+  difficultyReports: number;
+}
+
+/** Pergunta que a IA acrescentou ao questionário a partir da jornada. */
+export interface JourneyQuestion {
+  id: string; // AI_Q1, AI_Q2
+  question: string;
+  reason: string; // o que na jornada motivou a pergunta (para o pesquisador)
+  taskId?: string;
+  engine: 'ia' | 'local';
 }
 
 export type CustomQuestionType = 'open_text' | 'likert_scale' | 'multiple_choice';

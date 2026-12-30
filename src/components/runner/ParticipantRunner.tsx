@@ -19,6 +19,8 @@ import {
 import { saveScreenSnapshot } from '../../services/snapshotService';
 import { npsOf, susQuestionsOf } from '../../utils/surveyDefaults';
 import { PortoIntro } from './PortoIntro';
+import { pathEndScreens } from '../../utils/journey';
+import type { JourneyQuestion, TaskJourney } from '../../types';
 import {
   toFigmaEmbedUrl,
   canInstrumentPrototype,
@@ -44,6 +46,7 @@ import {
   Check,
   RotateCcw,
   Sparkles,
+  Loader2,
   ExternalLink,
   Layers,
   MousePointer,
@@ -180,6 +183,23 @@ function isAutoCompletable(test: UsabilityTest, task: TestTask): boolean {
 }
 
 
+// Perguntas sobre o caminho escolhido (a IA lê a jornada no servidor). Nunca trava o fluxo.
+async function fetchJourneyQuestions(sessionId: string): Promise<{ questions: JourneyQuestion[]; journeys: TaskJourney[]; engine?: string }> {
+  if (PREVIEW_MODE || !sessionId || sessionId === 'REVISAO') return { questions: [], journeys: [] };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/journey-questions`, { method: 'POST', signal: ctrl.signal });
+    if (!r.ok) return { questions: [], journeys: [] };
+    const body = await r.json();
+    return { questions: Array.isArray(body.questions) ? body.questions.slice(0, 2) : [], journeys: body.journeys || [], engine: body.engine };
+  } catch {
+    return { questions: [], journeys: [] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Serviços do player. Na revisão do design tudo é local: nada vai para o servidor.
 const realSvc = { createSession, trackEvent, completeTask, completeSession, getTestSlots, saveSusResponse, updateTestPrototypeUrl, resumeSession, saveScreenSnapshot };
 const previewSvc: typeof realSvc = {
@@ -289,6 +309,10 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 
   // Custom Survey responses (Pesquisador questions)
   const [customAnswers, setCustomAnswers] = useState<Record<string, string | number>>({});
+  // perguntas que a IA acrescentou a partir da jornada (null = ainda não buscadas)
+  const [journeyQs, setJourneyQs] = useState<JourneyQuestion[] | null>(null);
+  const [journeyData, setJourneyData] = useState<TaskJourney[]>([]);
+  const [analyzingJourney, setAnalyzingJourney] = useState(false);
 
   // SUS questions state (10 questions, answers 1 to 5)
   // SUS começa em branco (0 = sem resposta): nada pré-marcado para não induzir a avaliação
@@ -303,6 +327,19 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
   useEffect(() => {
     if (test && session && step === 'custom_survey') saveRun(test.id, { customAnswers });
   }, [customAnswers, test, session, step]);
+  // voltou ao questionário depois de recarregar: busca de novo (o servidor guarda as mesmas perguntas)
+  useEffect(() => {
+    if (step !== 'custom_survey' || !session || journeyQs !== null) return;
+    let alive = true;
+    void fetchJourneyQuestions(session.sessionId).then((jq) => {
+      if (!alive) return;
+      setJourneyQs(jq.questions);
+      setJourneyData(jq.journeys);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [step, session, journeyQs]);
   const [susSubmitted, setSusSubmitted] = useState(false);
   const [computedSus, setComputedSus] = useState<number | null>(null);
   const [finalComment, setFinalComment] = useState('');
@@ -512,7 +549,9 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 
           // Chegou ao último cenário mapeado da tarefa -> conclui automaticamente
           const finalScreen = taskEndScreen(test, currentTaskIndex);
-          if (journeyStarted && !taskDoneModal && finalScreen && sameScreen(test, finalScreen, screenId, data.params) && !completingTaskRef.current) {
+          // qualquer caminho mapeado (principal ou alternativo) termina a tarefa
+          const ends = [finalScreen, ...pathEndScreens(test.tasks[currentTaskIndex], test.ignoredScreens || [])].filter(Boolean) as string[];
+          if (journeyStarted && !taskDoneModal && ends.some((f) => sameScreen(test, f, screenId, data.params)) && !completingTaskRef.current) {
             // confirma depois de 1,2s que a pessoa continua na tela final (telas de passagem não encerram a tarefa)
             setTimeout(() => {
               if (lastScreenRef.current === screenId) handleCompleteCurrentTaskRef.current();
@@ -821,8 +860,14 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
     // fim das tarefas: o SDK fecha a gravação da tela e envia o último bloco antes de o protótipo sair
     document.querySelectorAll('iframe').forEach((f) => f.contentWindow?.postMessage({ type: 'UXLAB_STOP_RECORDING' }, '*'));
     await new Promise((r) => setTimeout(r, 1000));
+    // a IA analisa a jornada e pode acrescentar até 2 perguntas sobre o caminho escolhido
+    setAnalyzingJourney(true);
+    const jq = await fetchJourneyQuestions(session.sessionId);
+    setAnalyzingJourney(false);
+    setJourneyQs(jq.questions);
+    setJourneyData(jq.journeys);
     const hasCustom = test.metricConfig.customQuestions !== false && (test.customQuestions || []).length > 0;
-    if (hasCustom || test.metricConfig.nps) {
+    if (hasCustom || test.metricConfig.nps || jq.questions.length > 0) {
       setStep('custom_survey');
       await svc.trackEvent({
         sessionId: session.sessionId,
@@ -1018,7 +1063,11 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
       screen: 'custom-survey-finish',
       eventType: 'CUSTOM_SURVEY_END',
       currentScreen: 'survey',
-      metadata: { answers: customAnswers }
+      metadata: {
+        answers: customAnswers,
+        journeyQuestions: (journeyQs || []).map((q) => ({ ...q, answer: customAnswers[q.id] ?? '' })),
+        journeys: journeyData
+      }
     });
 
     if (test.metricConfig.sus) {
@@ -1633,6 +1682,16 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
             </div>
           )}
 
+          {analyzingJourney && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-sans" data-analyzing-journey>
+              <div className="max-w-sm w-full bg-white rounded-2xl shadow-2xl p-6 text-center space-y-3 text-slate-800">
+                <Loader2 className="w-8 h-8 mx-auto text-blue-600 animate-spin" />
+                <div className="font-semibold">Preparando as perguntas finais…</div>
+                <p className="text-sm text-slate-500">Leva só alguns segundos.</p>
+              </div>
+            </div>
+          )}
+
           {/* Modal de tarefa concluída / jornada finalizada */}
           {taskDoneModal && (
             <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
@@ -1828,7 +1887,7 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
                 <Sparkles className="w-4 h-4" />
                 <span>Questionário Específico da Pesquisa</span>
               </span>
-              <span className="text-[11px] text-[#666]">{surveyQuestions.length + (test.metricConfig.nps ? 1 : 0)} pergunta(s)</span>
+              <span className="text-[11px] text-[#666]">{(journeyQs || []).length + surveyQuestions.length + (test.metricConfig.nps ? 1 : 0)} pergunta(s)</span>
             </div>
             <h2 className="text-lg font-bold text-white font-sans">
               Tarefas concluídas! Gostaríamos de ouvir sua opinião sobre os pontos-chave:
@@ -1839,7 +1898,32 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
           </div>
 
           <div className="space-y-4">
-            {surveyQuestions.map((q, idx) => {
+            {(journeyQs || []).map((q, idx) => (
+              <div key={q.id} className="p-5 rounded-xl bg-[#0a0a0a] border border-violet-500/30 space-y-3" data-journey-question={q.id}>
+                <div className="flex items-start gap-3">
+                  <span className="w-6 h-6 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/30 flex items-center justify-center text-xs font-bold shrink-0">
+                    {idx + 1}
+                  </span>
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                      <Sparkles className="w-3 h-3" /> Sobre o caminho que você fez
+                    </span>
+                    <div className="text-sm font-sans font-medium text-white">{q.question}</div>
+                  </div>
+                </div>
+                <div className="pt-1 pl-9">
+                  <textarea
+                    rows={3}
+                    value={(customAnswers[q.id] as string) || ''}
+                    onChange={(e) => setCustomAnswers({ ...customAnswers, [q.id]: e.target.value })}
+                    placeholder="Conte com suas palavras. Não existe resposta certa."
+                    className="w-full p-3 rounded-lg bg-black border border-[#262626] text-white text-xs outline-hidden focus:border-violet-500"
+                  />
+                </div>
+              </div>
+            ))}
+            {surveyQuestions.map((q, i) => {
+              const idx = i + (journeyQs || []).length;
               const currentAnswer = customAnswers[q.id];
 
               return (
@@ -1930,7 +2014,7 @@ Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.<
               <div className="p-5 rounded-xl bg-[#0a0a0a] border border-[#222] space-y-3">
                 <div className="flex items-start gap-3">
                   <span className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center text-xs font-bold shrink-0">
-                    {surveyQuestions.length + 1}
+                    {(journeyQs || []).length + surveyQuestions.length + 1}
                   </span>
                   <div className="text-sm font-sans font-medium text-white">{nps.question}</div>
                 </div>
