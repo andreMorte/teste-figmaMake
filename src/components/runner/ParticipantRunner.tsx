@@ -1171,7 +1171,8 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
   const isFigma = isFigmaUrl(test.prototypeUrl);
 
   // Botão de ajuda só em testes não moderados (no moderado o facilitador acompanha)
-  const aiEnabled = test?.moderation === 'unmoderated';
+  // ajuda da IA: só no não moderado e se o recurso estiver liberado para o dono do teste
+  const aiEnabled = test?.moderation === 'unmoderated' && test?.features?.aiHelp !== false;
 
   return (
     <div className="min-h-screen bg-[#050505] text-[#e5e5e5] flex flex-col font-sans">
@@ -1623,7 +1624,7 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.</li>
                     <li className="flex gap-2"><span className="w-5 h-5 shrink-0 rounded-full bg-slate-100 text-slate-700 font-bold flex items-center justify-center text-[10px]">3</span>No final, você responde algumas perguntas rápidas.</li>
                   </ol>
-                  {!PREVIEW_MODE && (
+                  {!PREVIEW_MODE && test?.features?.recording !== false && (
                     <p className="text-[11px] text-slate-500 leading-relaxed">
                       A sua navegação no protótipo é gravada (tela, movimentos e cliques) para o time analisar a interface. O que você digitar não é gravado.
                     </p>

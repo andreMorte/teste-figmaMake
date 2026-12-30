@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import { collectQualitative, hashInput, analyzeQualitative, aiEngine, aiStatus, aiText, QualResult } from './qualitative';
 import { registerVisualRoutes } from './visual';
 import { registerRecordingRoutes } from './recordings';
+import { createAuth, defaultSettings, Settings, Role } from './auth';
 import { buildJourneys, journeyBrief, journeyInterest, localJourneyQuestions } from './src/utils/journey';
 
 const app = express();
@@ -45,8 +46,12 @@ function writeJsonAtomic(file: string, data: unknown) {
   fs.renameSync(tmp, file);
 }
 
+// liberação de recursos para o perfil básico (painel do admin)
+let serverSettings: Settings = defaultSettings();
+
 function buildDbPayload() {
   return {
+    settings: serverSettings,
     savedAt: new Date().toISOString(),
     tests: serverTestsStore,
     participants: serverParticipantsStore,
@@ -176,6 +181,7 @@ function applyDb(db: any) {
   replaceArray(serverSusResponsesStore, db.susResponses);
   replaceArray(recentVerifications, db.verifications);
   replaceArray(serverAiAnalysesStore, db.aiAnalyses);
+  if (db.settings && typeof db.settings === 'object') serverSettings = { ...defaultSettings(), ...db.settings, basicFeatures: { ...defaultSettings().basicFeatures, ...(db.settings.basicFeatures || {}) } };
 }
 
 async function loadData() {
@@ -208,6 +214,80 @@ async function loadData() {
 // Qualquer escrita na API agenda um salvamento em disco
 app.use('/api', (req, res, next) => {
   if (req.method !== 'GET') res.on('finish', scheduleSave);
+  next();
+});
+
+// ---------------------------------------------------------------------------
+// LOGIN E PERFIS. O link do participante (/run) e o SDK continuam sem login.
+// ---------------------------------------------------------------------------
+const auth = createAuth(
+  () => serverSettings,
+  (s) => {
+    serverSettings = s;
+    scheduleSave();
+  }
+);
+auth.register(app);
+const PUBLIC_API: [string, RegExp][] = [
+  ['GET', /^\/api\/tests\/[^/]+$/], // o participante carrega o teste
+  ['GET', /^\/api\/tests\/[^/]+\/slots$/],
+  ['*', /^\/api\/sessions\//],
+  ['POST', /^\/api\/events$/],
+  ['POST', /^\/api\/sus$/],
+  ['POST', /^\/api\/assist$/],
+  ['POST', /^\/api\/recordings\/[^/]+\/chunks$/],
+  ['POST', /^\/api\/snapshots$/],
+  ['GET', /^\/api\/snapshots\/[^/]+\/image$/],
+  ['GET', /^\/api\/prototype-(runtime|check)$/],
+  ['GET', /^\/api\/health$/],
+  ['*', /^\/api\/auth\//],
+  ['*', /^\/api\/admin\//], // checa o admin na própria rota
+  ['GET', /^\/api\/ai\/status$/],
+  ['POST', /^\/api\/diagnostics$/]
+];
+const testOf = (id: string) => serverTestsStore.find((t) => t.id === id);
+const sessionTest = (sid: string) => {
+  const s = serverSessionsStore.find((x) => x.sessionId === sid);
+  return s ? testOf(s.testId) : undefined;
+};
+// teste do admin (ou antigo, sem dono) não aparece para o básico
+const ownedBy = (test: any, role: Role) => role === 'admin' || test?.ownerRole === 'basic';
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const role = auth.roleOf(req);
+  (req as any).uxRole = role;
+  const p = req.path;
+  const isPublic = PUBLIC_API.some(([m, re]) => (m === '*' || m === req.method) && re.test(p));
+  // gravação: só sobe se o recurso estiver liberado para o dono do teste
+  if (req.method === 'POST' && /^\/api\/recordings\/[^/]+\/chunks$/.test(p)) {
+    const t = sessionTest(decodeURIComponent(p.split('/')[3])) || testOf(String(req.body?.testId || ''));
+    if (t && !auth.featuresForTest(t).recording) return res.status(403).json({ error: 'Gravação não liberada' });
+  }
+  if (req.method === 'POST' && p === '/api/assist') {
+    const t = testOf(String(req.body?.testId || ''));
+    if (t && !auth.featuresForTest(t).aiHelp) return res.status(403).json({ error: 'Ajuda da IA não liberada' });
+  }
+  if (isPublic) return next();
+  if (!role) return res.status(401).json({ error: 'Faça login para continuar' });
+  if (role === 'admin') return next();
+  // ---- perfil básico ----
+  const feats = auth.featuresFor('basic');
+  if (p.startsWith('/api/visual') && !feats.raiox) return res.status(403).json({ error: 'Raio-X não liberado para este acesso' });
+  if (p.startsWith('/api/recordings')) {
+    if (!feats.recording) return res.status(403).json({ error: 'Gravação não liberada para este acesso' });
+    const t = req.query.testId ? testOf(String(req.query.testId)) : sessionTest(decodeURIComponent(p.split('/')[3] || ''));
+    if (t && !ownedBy(t, role)) return res.status(404).json({ error: 'Não encontrado' });
+  }
+  const m = p.match(/^\/api\/tests\/([^/]+)(\/.*)?$/);
+  if (m) {
+    const t = testOf(decodeURIComponent(m[1]));
+    if (t && !ownedBy(t, role)) return res.status(404).json({ error: 'Teste não encontrado' });
+    if (m[2] === '/qualitative' && !feats.aiAnalysis) return res.status(403).json({ error: 'Análise com IA não liberada' });
+  }
+  if (req.method === 'POST' && p === '/api/tests' && req.body?.id) {
+    const t = testOf(String(req.body.id).trim());
+    if (t && !ownedBy(t, role)) return res.status(404).json({ error: 'Teste não encontrado' });
+  }
   next();
 });
 
@@ -494,7 +574,8 @@ function updateTestCounters(testId: string) {
 
 // API: Tests Collection
 app.get('/api/tests', (req, res) => {
-  res.json(serverTestsStore);
+  const role = (req as any).uxRole as Role;
+  res.json(serverTestsStore.filter((t) => ownedBy(t, role)).map((t) => ({ ...t, features: auth.featuresForTest(t) })));
 });
 
 // API: Single Test by ID
@@ -503,7 +584,7 @@ app.get('/api/tests/:id', (req, res) => {
   const normalizedId = id === 'TEST-8F72A' ? 'TEST-U92DU' : id;
   const found = serverTestsStore.find((t) => t.id === normalizedId || t.id === id);
   if (found) {
-    return res.json(found);
+    return res.json({ ...found, features: auth.featuresForTest(found) });
   }
   if (serverTestsStore.length > 0) {
     return res.json(serverTestsStore[0]);
@@ -515,6 +596,10 @@ app.get('/api/tests/:id', (req, res) => {
 app.post('/api/tests', (req, res) => {
   const testData = req.body;
   if (!testData) return res.status(400).json({ error: 'Missing body' });
+  delete testData.features;
+  const prevOwner = serverTestsStore.find((t) => t.id === String(testData.id || '').trim())?.ownerRole;
+  // o dono é quem criou; não muda depois
+  testData.ownerRole = prevOwner || ((req as any).uxRole === 'basic' ? 'basic' : 'admin');
   const id = testData.id?.trim() || `TEST-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
   cleanTestPaths(testData);
@@ -555,6 +640,8 @@ app.put('/api/tests/:id', (req, res) => {
     const created = {
       id,
       ...updates,
+      features: undefined,
+      ownerRole: (req as any).uxRole === 'basic' ? 'basic' : 'admin',
       updatedAt: new Date().toISOString()
     };
     serverTestsStore.unshift(created);
@@ -562,7 +649,7 @@ app.put('/api/tests/:id', (req, res) => {
   }
   if (updates && updates.screenMap) cleanTestPaths(updates);
   // a edição não mexe nos números do teste (participantes, médias); eles vêm das sessões
-  const { totalParticipants, totalExecutions, averageSusScore, averageSuccessRate, averageDurationSeconds, createdAt, ...editable } = updates || {};
+  const { totalParticipants, totalExecutions, averageSusScore, averageSuccessRate, averageDurationSeconds, createdAt, ownerRole, features, ...editable } = updates || {};
   serverTestsStore[idx] = {
     ...serverTestsStore[idx],
     ...editable,
@@ -1292,7 +1379,7 @@ function runQualitative(testId: string, force = false): Promise<QualResult | nul
 }
 
 function scheduleQualitative(testId: string) {
-  if (!aiEngine()) return;
+  if (!aiEngine() || !auth.featuresForTest(serverTestsStore.find((t) => t.id === testId)).aiAnalysis) return;
   clearTimeout(qualTimers.get(testId));
   qualTimers.set(
     testId,
@@ -1514,7 +1601,7 @@ app.post('/api/tests/:id/hypotheses/evaluate', async (req, res) => {
     engine: 'local',
     results: measures.map((m) => ({ id: m.id, stance: 'sem_evidencia', summary: '', evidence: [] }))
   });
-  if (!aiEngine() || items.length === 0 || measures.length === 0) {
+  if (!aiEngine() || !auth.featuresForTest(serverTestsStore.find((t) => t.id === id)).aiAnalysis || items.length === 0 || measures.length === 0) {
     const result = { ...local(), noAnswers: items.length === 0 };
     hypCache.set(id, { hash, result });
     return res.json(result);
@@ -1568,6 +1655,7 @@ app.post('/api/sessions/:sid/journey-questions', async (req, res) => {
   const session = serverSessionsStore.find((s) => s.sessionId === sid);
   const test = session && serverTestsStore.find((t) => t.id === session.testId);
   if (!session || !test) return res.status(404).json({ error: 'Sessão não encontrada' });
+  if (!auth.featuresForTest(test).journeyQuestions) return res.json({ engine: 'off', journeys: [], questions: [] });
   if (journeyQCache.has(sid) && req.query.refresh !== '1') return res.json(journeyQCache.get(sid));
   const max = 2;
   const events = serverEventsStore.filter((e) => e.sessionId === sid);
@@ -2305,6 +2393,7 @@ function linkableTests(prototypeUrl: string) {
       const people = new Set(sessions.map((x) => x.participantId || x.sessionId)).size;
       return {
         id: t.id,
+        ownerRole: t.ownerRole || 'admin',
         name: t.name,
         createdAt: t.createdAt,
         status: t.status,
@@ -2642,6 +2731,9 @@ function protoErrorPage(title: string, detail: string, url: string): string {
 async function serveProtoPage(req: express.Request, res: express.Response, rawUrl: string, nested: boolean) {
   const esc = (v: string) => String(v).replace(/[^A-Za-z0-9_\-.:]/g, '');
   const testId = esc((req.query.testId as string) || '');
+  // gravação só entra se estiver liberada para o dono do teste (páginas aninhadas não têm o id: o envio é barrado no servidor)
+  const recTest = req.query.testId ? testOf(String(req.query.testId)) : undefined;
+  const canRecord = !recTest || auth.featuresForTest(recTest).recording;
   const trackingId = esc((req.query.trackingId as string) || '');
   const sessionId = esc((req.query.sessionId as string) || '');
   const participantId = esc((req.query.participantId as string) || '');
@@ -2691,7 +2783,7 @@ async function serveProtoPage(req: express.Request, res: express.Response, rawUr
     const headInjection = `
       ${protoRuntimePatch(targetOrigin)}
       <script>try{history.replaceState(history.state,'',${routePath});}catch(e){}</script>
-      <script src="/sdk/html2canvas.min.js"></script>${mode === 'run' || nested ? '\n      <script src="/sdk/rrweb-record.min.js"></script>' : ''}
+      <script src="/sdk/html2canvas.min.js"></script>${(mode === 'run' || nested) && canRecord ? '\n      <script src="/sdk/rrweb-record.min.js"></script>' : ''}
       <script src="/sdk/uxlab-runtime-sdk.js" data-nested="${nested ? '1' : ''}" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
     `;
 

@@ -7,10 +7,13 @@ import { ParticipantDetail } from './components/participants/ParticipantDetail';
 import { QualitativeAnalysis } from './components/analytics/QualitativeAnalysis';
 import { UsabilityTest } from './types';
 import { getTests, deleteTest } from './services/dataService';
-import { FlaskConical, Plus, ChevronRight, LayoutList, ScanEye, ClipboardList } from 'lucide-react';
+import { FlaskConical, Plus, ChevronRight, LayoutList, ScanEye, ClipboardList, ShieldCheck, LogOut } from 'lucide-react';
 import { VisualApp } from './visual/VisualApp';
+import { AuthProvider, AuthState, fetchMe, logout } from './auth';
+import { LoginView } from './components/auth/LoginView';
+import { AdminPanel } from './components/auth/AdminPanel';
 
-type View = 'home' | 'create-test' | 'edit-test' | 'test-detail' | 'participant' | 'qualitative' | 'runner';
+type View = 'admin' | 'home' | 'create-test' | 'edit-test' | 'test-detail' | 'participant' | 'qualitative' | 'runner';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<View>('home');
@@ -41,6 +44,8 @@ export default function App() {
   const [participantKey, setParticipantKey] = useState<string>('');
   const [participantName, setParticipantName] = useState<string>('');
   const [editingTest, setEditingTest] = useState<UsabilityTest | null>(null);
+  // login do painel (o link do participante não pede login)
+  const [auth, setAuth] = useState<AuthState | null>(null);
 
   // Carrega os testes e detecta link de participante (/run/ID ou ?test=ID)
   useEffect(() => {
@@ -59,6 +64,17 @@ export default function App() {
           return; // o participante não precisa carregar o painel
         }
       }
+      const me = await fetchMe();
+      setAuth(me);
+      if (!me.role) return; // mostra a tela de login
+      await loadPanel(me);
+    }
+    init();
+  }, []);
+
+  async function loadPanel(me: AuthState) {
+    {
+      if (me.role !== 'admin' && !me.features?.raiox) setSection('tests');
       try {
         setTests(await getTests());
       } catch (err) {
@@ -72,8 +88,7 @@ export default function App() {
         setServerOnline(false);
       }
     }
-    init();
-  }, []);
+  }
 
   const refreshTests = async () => setTests(await getTests());
 
@@ -123,9 +138,31 @@ export default function App() {
     );
   }
 
+  if (!auth) return <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">Carregando…</div>;
+  if (!auth.role)
+    return (
+      <LoginView
+        configured={auth.configured}
+        onLogged={(me) => {
+          setAuth(me);
+          void loadPanel(me);
+        }}
+      />
+    );
+  const isAdmin = auth.role === 'admin';
+  const canRaiox = isAdmin || !!auth.features?.raiox;
+  const canAiAnalysis = isAdmin || !!auth.features?.aiAnalysis;
+  const signOut = async () => {
+    await logout();
+    setTests([]);
+    setCurrentView('home');
+    setAuth({ role: null, features: null, configured: true });
+  };
+
   const selectedTest = tests.find((t) => t.id === selectedTestId);
 
   return (
+    <AuthProvider value={{ role: auth.role, features: auth.features }}>
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased">
       {/* Barra superior mínima: marca, onde estou, ação principal */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200 print:hidden">
@@ -147,6 +184,7 @@ export default function App() {
             >
               <ClipboardList className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Testes de usabilidade</span><span className="sm:hidden">Testes</span>
             </button>
+            {canRaiox && (
             <button
               type="button"
               onClick={() => openSection('visual')}
@@ -155,6 +193,7 @@ export default function App() {
             >
               <ScanEye className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Raio-X da interface</span><span className="sm:hidden">Raio-X</span>
             </button>
+            )}
           </nav>
 
           {/* Caminho atual (heurística: visibilidade e liberdade para voltar) */}
@@ -209,6 +248,31 @@ export default function App() {
 
           <div className="ml-auto flex items-center gap-2 sm:gap-3 shrink-0">
             {!serverOnline && <span className="text-xs text-rose-600 font-medium">Servidor indisponível</span>}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('tests');
+                  setCurrentView('admin');
+                }}
+                aria-current={currentView === 'admin' ? 'page' : undefined}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  currentView === 'admin' ? 'bg-slate-900 border-slate-900 text-white' : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                }`}
+                data-admin-button
+              >
+                <ShieldCheck className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Painel do admin</span>
+              </button>
+            )}
+            <span
+              className={`hidden sm:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold ${isAdmin ? 'bg-slate-100 text-slate-700' : 'bg-blue-50 text-blue-700'}`}
+              data-role-chip
+            >
+              {isAdmin ? 'Admin' : 'Básico'}
+            </span>
+            <button type="button" onClick={signOut} className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900" title="Sair" aria-label="Sair">
+              <LogOut className="w-4 h-4" />
+            </button>
             {section === 'tests' && currentView !== 'home' && (
               <button
                 type="button"
@@ -234,7 +298,8 @@ export default function App() {
       </header>
 
       <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 print:p-0 print:max-w-none">
-        {section === 'visual' && <VisualApp />}
+        {section === 'visual' && canRaiox && <VisualApp />}
+        {section === 'tests' && currentView === 'admin' && isAdmin && <AdminPanel />}
         {section === 'tests' && currentView === 'home' &&
           (loaded ? (
             <HomeView
@@ -303,10 +368,14 @@ export default function App() {
               window.scrollTo({ top: 0 });
             }}
             onOpenParticipant={openParticipant}
-            onOpenQualitative={() => {
-              setCurrentView('qualitative');
-              window.scrollTo({ top: 0 });
-            }}
+            onOpenQualitative={
+              canAiAnalysis
+                ? () => {
+                    setCurrentView('qualitative');
+                    window.scrollTo({ top: 0 });
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -351,5 +420,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </AuthProvider>
   );
 }

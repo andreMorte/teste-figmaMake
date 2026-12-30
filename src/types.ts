@@ -231,6 +231,8 @@ export interface UsabilityTest {
   ignoredScreens?: string[]; // cenários de transição removidos do mapeamento (servidor)
   susQuestions?: string[]; // 10 afirmações do SUS (texto editável; ordem e sentido mantidos)
   metricConfig: MetricConfig;
+  ownerRole?: 'admin' | 'basic'; // quem criou (o básico só vê os próprios)
+  features?: Record<string, boolean>; // recursos liberados para este teste (calculado pelo servidor)
   verifiedAt?: string;
   shareUrl: string;
   totalParticipants: number;

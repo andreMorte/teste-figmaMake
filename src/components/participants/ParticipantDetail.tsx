@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { SessionReplay } from './SessionReplay';
 import { matchPath, taskPaths } from '../../utils/journey';
+import { useFeature } from '../../auth';
 
 interface ParticipantDetailProps {
   testId: string;
@@ -85,6 +86,8 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
   const [data, setData] = useState<Results | null>(null);
   const [error, setError] = useState('');
   const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
+  const canRecord = useFeature('recording');
+  const canAiHelp = useFeature('aiHelp');
   const [tab, setTab] = useState<'jornada' | 'respostas' | 'ia' | 'mapa' | 'gravacao'>(() => {
     // a lista de participantes pode pedir para abrir direto na gravação
     try {
@@ -371,9 +374,9 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
           {[
             { key: 'jornada' as const, label: 'Jornada e prints', icon: Flag, count: view.tasks.length },
             { key: 'respostas' as const, label: 'Respostas', icon: MessageSquareText, count: (view.journeyQuestions.filter((q) => (q.answer ?? view.custom[q.id]) !== undefined && (q.answer ?? view.custom[q.id]) !== '').length + (view.test.customQuestions || []).filter((q) => view.custom[q.id] !== undefined && view.custom[q.id] !== '').length + (view.custom.NPS !== undefined && view.custom.NPS !== '' ? 1 : 0) + (view.susAnswers ? 1 : 0)) },
-            ...((view.test.moderation === 'unmoderated' || helps.length > 0) ? [{ key: 'ia' as const, label: 'Ajuda da IA', icon: Sparkles, count: helps.length }] : []),
+            ...(((view.test.moderation === 'unmoderated' && canAiHelp) || helps.length > 0) ? [{ key: 'ia' as const, label: 'Ajuda da IA', icon: Sparkles, count: helps.length }] : []),
             { key: 'mapa' as const, label: 'Mapa de calor', icon: MousePointerClick, count: undefined as number | undefined },
-            { key: 'gravacao' as const, label: 'Gravação', icon: Video, count: undefined as number | undefined }
+            ...(canRecord ? [{ key: 'gravacao' as const, label: 'Gravação', icon: Video, count: undefined as number | undefined }] : [])
           ].map((t) => (
             <button
               key={t.key}
@@ -712,7 +715,7 @@ export const ParticipantDetail: React.FC<ParticipantDetailProps> = ({ testId, pa
       </div>
       )}
 
-      {tab === 'gravacao' && (
+      {tab === 'gravacao' && canRecord && (
         <SessionReplay
           test={view.test}
           sessions={view.sessions}

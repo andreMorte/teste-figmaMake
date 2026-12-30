@@ -56,6 +56,7 @@ import {
   Pencil
 } from 'lucide-react';
 import { FigmaMakeExportModal } from '../export/FigmaMakeExportModal';
+import { useFeature } from '../../auth';
 import { buildMarkers, buildTaskSegments, buildReplayFile, downloadText, fetchRecording, fileSlug, listRecordings, RecordingListItem } from '../../utils/replay';
 
 interface TestDetailLayoutProps {
@@ -97,8 +98,10 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
   // gravações das sessões (replay): quais participantes têm, e download de todas num arquivo
   const [recordings, setRecordings] = useState<{ ttlDays: number; list: RecordingListItem[] }>({ ttlDays: 3, list: [] });
   const [downloadingAll, setDownloadingAll] = useState('');
+  const canRecord = useFeature('recording');
+  const canAiAnalysis = useFeature('aiAnalysis');
   useEffect(() => {
-    if (activeTab !== 'participants' || !test?.id) return;
+    if (activeTab !== 'participants' || !test?.id || !canRecord) return;
     listRecordings(test.id).then((r) => setRecordings({ ttlDays: r.ttlDays, list: r.recordings || [] })).catch(() => {});
   }, [activeTab, test?.id, sessions.length]);
   const recordedIds = new Set(recordings.list.map((r) => r.sessionId));
@@ -324,7 +327,7 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
             { key: 'heatmaps', label: 'Zoneamento & Heatmap', icon: Flame },
             { key: 'sus', label: 'SUS & Comportamento', icon: Sparkles },
             { key: 'participants', label: `Participantes (${sessions.length})`, icon: Users },
-            { key: 'insights', label: 'IA UX Researcher', icon: Bot }
+            ...(canAiAnalysis ? [{ key: 'insights', label: 'IA UX Researcher', icon: Bot }] : [])
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.key;
@@ -697,13 +700,15 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-bold text-slate-900 tracking-tight">
-                Participantes e gravações
+                {canRecord ? 'Participantes e gravações' : 'Participantes'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Clique em um participante para ver a jornada, as respostas e a gravação da tela. As gravações ficam guardadas por {recordings.ttlDays} dias.
+                {canRecord
+                  ? `Clique em um participante para ver a jornada, as respostas e a gravação da tela. As gravações ficam guardadas por ${recordings.ttlDays} dias.`
+                  : 'Clique em um participante para ver a jornada e as respostas.'}
               </p>
             </div>
-            {recordings.list.length > 0 && (
+            {canRecord && recordings.list.length > 0 && (
               <button
                 type="button"
                 onClick={downloadAllRecordings}
@@ -729,7 +734,7 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
                   <th className="pb-3">Erros</th>
                   <th className="pb-3">Retornos</th>
                   <th className="pb-3">SUS</th>
-                  <th className="pb-3 text-right">Ação</th>
+                  {canRecord && <th className="pb-3 text-right">Ação</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -779,7 +784,7 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
                     <td className="py-3.5 text-rose-600 font-bold">{sess.errorCount}</td>
                     <td className="py-3.5 text-amber-600 font-bold">{sess.returnCount}</td>
                     <td className="py-3.5 text-amber-600 font-bold">{sess.susScore ?? '—'}</td>
-                    <td className="py-3.5 text-right">
+                    {canRecord && <td className="py-3.5 text-right">
                       {recordedIds.has(sess.sessionId) ? (
                         <button
                           type="button"
@@ -794,7 +799,7 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
                       ) : (
                         <span className="text-[11px] text-slate-400">Sem gravação</span>
                       )}
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>

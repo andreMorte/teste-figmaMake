@@ -1,3 +1,4 @@
+import { useFeature } from '../../auth';
 import React, { useState } from 'react';
 import {
   UsabilityTest,
@@ -72,6 +73,7 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
   const [saveError, setSaveError] = useState('');
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   // Antes da Etapa 1: o teste é moderado (facilitador acompanha) ou não moderado (ajuda da IA para o participante)?
+  const canAiHelp = useFeature('aiHelp');
   const [moderation, setModeration] = useState<'moderated' | 'unmoderated' | null>(e ? e.moderation || 'unmoderated' : null);
   const [hypotheses, setHypotheses] = useState<Hypothesis[]>(e?.hypotheses || []);
   const [showMoreInfo, setShowMoreInfo] = useState(false);
@@ -568,7 +570,9 @@ export const CreateTestWizard: React.FC<CreateTestWizardProps> = ({
                 tone: 'bg-violet-50 text-violet-600',
                 title: 'Não moderado',
                 desc: 'O participante faz sozinho, no tempo dele, pelo link do teste.',
-                bullets: ['Ninguém acompanha ao vivo', 'Botão "Ajuda da IA" nas tarefas', 'Cada pedido de ajuda fica registrado nos resultados']
+                bullets: canAiHelp
+                  ? ['Ninguém acompanha ao vivo', 'Botão "Ajuda da IA" nas tarefas', 'Cada pedido de ajuda fica registrado nos resultados']
+                  : ['Ninguém acompanha ao vivo', 'O participante segue as instruções da tarefa', 'Métricas e respostas registradas automaticamente']
               }
             ].map((o) => {
               const Icon = o.icon;
