@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useEffect, useState } from 'react';
 import { Check, KeyRound, Loader2, ShieldCheck, Sparkles, Video } from 'lucide-react';
 
@@ -53,7 +54,12 @@ export const AdminPanel: React.FC = () => {
     await load();
   };
 
-  if (!data) return <div className="py-24 text-center text-sm text-slate-400">{error || 'Carregando painel…'}</div>;
+  if (!data)
+    return (
+      <div className="py-24 flex justify-center text-slate-800">
+        {error ? <span className="text-sm text-rose-600">{error}</span> : <LabLoader size={64} showLabel label="Carregando painel…" />}
+      </div>
+    );
   const dirty = data.features.some((f) => !!draft[f.key] !== !!data.basicFeatures[f.key]);
 
   return (
@@ -116,7 +122,7 @@ export const AdminPanel: React.FC = () => {
               onClick={() => save({ basicFeatures: draft }, 'Liberação salva. Vale no próximo carregamento do básico.')}
               className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              {saving && <Loader2 className="w-4 h-4 animate-spin" />} Salvar liberação
+              {saving && <LabLoader size={16} />} Salvar liberação
             </button>
           </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">

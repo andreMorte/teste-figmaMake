@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isFromFrame } from '../../utils/frames';
 import { ExpectedPathStep, MappedScreen, TestTask } from '../../types';
@@ -391,9 +392,13 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
           {/* Prototype */}
           <div className="flex-1 min-h-[420px] bg-slate-100 flex flex-col">
             <div className="px-4 py-2 text-[11px] flex items-center gap-2 border-b border-slate-200 bg-slate-50">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${sdkConnected ? 'bg-emerald-500' : canInstrument && loadedUrl ? 'bg-amber-400 animate-pulse' : 'bg-rose-500'}`}
-              />
+              {loadedUrl && canInstrument && !iframeLoaded ? (
+                <LabLoader size={16} className="text-slate-700" />
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${sdkConnected ? 'bg-emerald-500' : canInstrument && loadedUrl ? 'bg-amber-400 animate-pulse' : 'bg-rose-500'}`}
+                />
+              )}
               <span className="text-slate-600 truncate">{statusLabel}</span>
               {current && (
                 <span className="ml-auto px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-semibold truncate max-w-[45%]" title={current.screenId}>

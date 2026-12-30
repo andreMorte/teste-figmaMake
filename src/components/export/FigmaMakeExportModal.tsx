@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useState } from 'react';
 import {
   X,
@@ -177,7 +178,7 @@ export const FigmaMakeExportModal: React.FC<FigmaMakeExportModalProps> = ({
               >
                 {downloading ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <LabLoader size={16} />
                     <span>Gerando ZIP...</span>
                   </>
                 ) : downloadSuccess ? (
@@ -359,7 +360,7 @@ export const FigmaMakeExportModal: React.FC<FigmaMakeExportModalProps> = ({
               disabled={downloading}
               className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
             >
-              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowDownToLine className="w-3.5 h-3.5" />}
+              {downloading ? <LabLoader size={14} /> : <ArrowDownToLine className="w-3.5 h-3.5" />}
               <span>Baixar ZIP</span>
             </button>
           </div>

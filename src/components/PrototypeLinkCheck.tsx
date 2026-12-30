@@ -1,3 +1,4 @@
+import { LabLoader } from './LabLoader';
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Loader2, XCircle } from 'lucide-react';
 
@@ -66,7 +67,7 @@ export const PrototypeLinkCheck: React.FC<{ url: string; onResult?: (r: CheckRes
   if (loading)
     return (
       <p className="text-xs text-slate-500 flex items-center gap-1.5">
-        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Conferindo o link…
+        <LabLoader size={14} /> Conferindo o link…
       </p>
     );
   if (!result) return null;

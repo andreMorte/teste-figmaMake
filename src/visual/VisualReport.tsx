@@ -1,3 +1,4 @@
+import { LabLoader } from '../components/LabLoader';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Send, MessageSquareText, X, Copy, Check, Link2, Wand2, MousePointerClick, Search, Download, Eye, Focus, Contrast, Image as ImageIcon, SquareDashed, Plus, Loader2, Sparkles, RefreshCw, Trash2, AlertTriangle, CheckCircle2,
@@ -313,7 +314,7 @@ export const VisualReport: React.FC<{ id: string; onBack: () => void; onAddScree
   if (!a)
     return (
       <div className="py-24 text-center text-sm text-slate-400 flex items-center justify-center gap-2">
-        <Loader2 className="w-4 h-4 animate-spin" /> Carregando análise…
+        <LabLoader size={16} /> Carregando análise…
       </div>
     );
 
@@ -338,7 +339,7 @@ export const VisualReport: React.FC<{ id: string; onBack: () => void; onAddScree
           </div>
           {(running || (pendingExperts > 0 && !stopQueue)) && (
             <span className="text-xs text-violet-700 bg-violet-50 border border-violet-200 rounded-full px-3 py-1.5 inline-flex items-center gap-1.5">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Especialista analisando · faltam {pendingExperts}
+              <LabLoader size={14} /> Especialista analisando · faltam {pendingExperts}
             </span>
           )}
           <button
@@ -421,7 +422,7 @@ export const VisualReport: React.FC<{ id: string; onBack: () => void; onAddScree
                       <span className="block text-xs font-medium text-slate-800 truncate">{s.name}</span>
                     </span>
                     {running === s.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" />
+                      <LabLoader size={14} className="text-violet-500" />
                     ) : s.expert ? (
                       <span className={`text-xs font-bold ${tone(s.expert.nota)}`}>{s.expert.nota}</span>
                     ) : null}
@@ -522,7 +523,7 @@ export const VisualReport: React.FC<{ id: string; onBack: () => void; onAddScree
                     />
                   ) : (
                     <div className="py-24 text-center text-sm text-slate-400 flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin" /> Calculando mapas…
+                      <LabLoader size={16} /> Calculando mapas…
                     </div>
                   )}
                 </div>
@@ -779,7 +780,7 @@ const ExpertTab: React.FC<{ ex?: ExpertResult; running: boolean; error?: string;
   if (running && !ex)
     return (
       <div className="py-10 text-center text-sm text-slate-500 space-y-2">
-        <Loader2 className="w-5 h-5 animate-spin mx-auto text-violet-500" />
+        <LabLoader size={20} className="mx-auto block text-violet-500" />
         <div>O especialista está revisando esta tela…</div>
         <div className="text-xs text-slate-400">Heurísticas, ergonomia, design emocional e cognitivo, UI, arquitetura e estratégia.</div>
       </div>
@@ -929,7 +930,7 @@ const ExpertTab: React.FC<{ ex?: ExpertResult; running: boolean; error?: string;
       <div className="flex items-center justify-between text-[10px] text-slate-400">
         <span>Gerado {ex.createdAt ? new Date(ex.createdAt).toLocaleString('pt-BR') : ''}</span>
         <button type="button" onClick={onRun} disabled={running} className="inline-flex items-center gap-1 hover:text-slate-700 disabled:opacity-40">
-          <RefreshCw className={`w-3 h-3 ${running ? 'animate-spin' : ''}`} /> Refazer parecer
+          {running ? <LabLoader size={12} /> : <RefreshCw className="w-3 h-3" />} Refazer parecer
         </button>
       </div>
     </div>
@@ -1336,7 +1337,7 @@ const ChatPanel: React.FC<{
         )}
         {busy && (
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" /> {msgs.length ? 'Analisando…' : 'Olhando a tela e o que já foi testado…'}
+            <LabLoader size={14} className="text-violet-500" /> {msgs.length ? 'Analisando…' : 'Olhando a tela e o que já foi testado…'}
           </div>
         )}
         {error && <div className="text-xs text-rose-600">{error}</div>}
@@ -1421,7 +1422,7 @@ const LinkModal: React.FC<{ analysisId: string; onClose: () => void; onSaved: (l
         <div className="flex-1 overflow-y-auto px-5 space-y-1.5">
           {!tests && !err && (
             <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin" /> Carregando testes…
+              <LabLoader size={16} /> Carregando testes…
             </div>
           )}
           {tests && list.length === 0 && <div className="py-8 text-center text-xs text-slate-400">Nenhum teste encontrado.</div>}

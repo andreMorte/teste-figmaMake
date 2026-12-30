@@ -48,6 +48,7 @@ function metaOf(a: any) {
   const experts = screens.filter((s: any) => s.expert && typeof s.expert.nota === 'number');
   return {
     id: a.id,
+    ownerRole: a.ownerRole || 'admin',
     name: a.name,
     prototypeUrl: a.prototypeUrl,
     device: a.device,
@@ -64,6 +65,9 @@ function metaOf(a: any) {
 }
 
 export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, linkable, testExists }: Opts) {
+  // perfil básico só vê e mexe nas análises que ele criou
+  const isBasic = (req: any) => req.uxRole === 'basic';
+  const denied = (req: any, a: any) => !!a && isBasic(req) && a.ownerRole !== 'basic';
   const dir = path.join(dataDir, 'visual');
   let ready: Promise<void> | null = null;
   const ensure = () => {
@@ -110,7 +114,7 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
       await ensure();
       if (pool) {
         const r = await pool.query('SELECT meta FROM uxlab_visual ORDER BY updated_at DESC LIMIT 500');
-        return res.json(r.rows.map((x) => x.meta));
+        return res.json(r.rows.map((x) => x.meta).filter((m: any) => !isBasic(_req) || m.ownerRole === 'basic'));
       }
       const list = fs
         .readdirSync(dir)
@@ -123,6 +127,7 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
           }
         })
         .filter(Boolean)
+        .filter((m: any) => !isBasic(_req) || m.ownerRole === 'basic')
         .sort((a: any, b: any) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       res.json(list);
     } catch (err: any) {
@@ -133,7 +138,7 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
   app.get('/api/visual/:id', async (req, res) => {
     try {
       const a = await load(safeId(req.params.id));
-      if (!a) return res.status(404).json({ error: 'Análise não encontrada' });
+      if (!a || denied(req, a)) return res.status(404).json({ error: 'Análise não encontrada' });
       res.json(a);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -146,8 +151,10 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
       const body = req.body || {};
       if (!id || !body.prototypeUrl) return res.status(400).json({ error: 'Faltam dados da análise' });
       const prev = await load(id);
+      if (denied(req, prev)) return res.status(404).json({ error: 'Análise não encontrada' });
       const a = {
         ...body,
+        ownerRole: prev?.ownerRole || (isBasic(req) ? 'basic' : 'admin'),
         linkedTests: body.linkedTests || prev?.linkedTests,
         id,
         createdAt: prev?.createdAt || body.createdAt || new Date().toISOString(),
@@ -168,6 +175,7 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
     try {
       const id = safeId(req.params.id);
       await ensure();
+      if (denied(req, await load(id))) return res.status(404).json({ error: 'Análise não encontrada' });
       if (pool) await pool.query('DELETE FROM uxlab_visual WHERE id = $1', [id]);
       else {
         const f = path.join(dir, `${id}.json`);
@@ -177,6 +185,15 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  app.use(/^\/api\/visual\/([^/]+)\/.+/, async (req: any, res, next) => {
+    if (!isBasic(req)) return next();
+    try {
+      const a = await load(safeId(decodeURIComponent(req.originalUrl.split('?')[0].split('/')[3] || '')));
+      if (denied(req, a)) return res.status(404).json({ error: 'Análise não encontrada' });
+    } catch {}
+    next();
   });
 
   // Ajustes leves numa tela (nome, áreas, métricas) sem reenviar as imagens
@@ -202,7 +219,7 @@ export function registerVisualRoutes(app: Express, { pool, dataDir, evidence, li
     try {
       const a = await load(safeId(req.params.id));
       if (!a) return res.status(404).json({ error: 'Análise não encontrada' });
-      res.json({ linked: a.linkedTests || [], tests: linkable ? linkable(a.prototypeUrl) : [] });
+      res.json({ linked: a.linkedTests || [], tests: linkable ? linkable(a.prototypeUrl).filter((t: any) => !isBasic(req) || t.ownerRole === 'basic') : [] });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

@@ -1,3 +1,4 @@
+import { LabLoader } from '../components/LabLoader';
 import React, { useEffect, useState } from 'react';
 import { ScanEye, Plus, Trash2, Monitor, Smartphone, Layers, Loader2 } from 'lucide-react';
 import { visualApi } from './api';
@@ -50,7 +51,7 @@ export const VisualHome: React.FC<{ onNew: () => void; onOpen: (id: string) => v
 
       {items === null ? (
         <div className="py-20 text-center text-sm text-slate-400 flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Carregando…
+          <LabLoader size={16} /> Carregando…
         </div>
       ) : items.length === 0 ? (
         <button

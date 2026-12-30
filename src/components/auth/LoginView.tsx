@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useState } from 'react';
 import { FlaskConical, LogIn, Loader2, ShieldCheck, User } from 'lucide-react';
 import { AuthState, login } from '../../auth';
@@ -88,7 +89,7 @@ export const LoginView: React.FC<{ configured: boolean; onLogged: (s: AuthState)
             disabled={!password || busy}
             className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
           >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />} Entrar
+            {busy ? <LabLoader size={16} /> : <LogIn className="w-4 h-4" />} Entrar
           </button>
         </form>
         <p className="text-center text-xs text-slate-400">Participantes não precisam de login: eles entram pelo link do teste.</p>

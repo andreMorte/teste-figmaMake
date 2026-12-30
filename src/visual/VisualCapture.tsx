@@ -1,3 +1,4 @@
+import { LabLoader } from '../components/LabLoader';
 import { PrototypeLinkCheck } from '../components/PrototypeLinkCheck';
 import { isFromFrame } from '../utils/frames';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -343,7 +344,7 @@ const CaptureStudio: React.FC<{
             onClick={() => scan('manual')}
             className="w-full px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
           >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />} {busy ? 'Capturando…' : 'Capturar esta tela'}
+            {busy ? <LabLoader size={16} /> : <Camera className="w-4 h-4" />} {busy ? 'Capturando…' : 'Capturar esta tela'}
           </button>
           <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-violet-600" /> Capturar sozinho a cada tela nova
@@ -389,7 +390,7 @@ const CaptureStudio: React.FC<{
             onClick={analyze}
             className="w-full px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-40 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
           >
-            {processing ? <Loader2 className="w-4 h-4 animate-spin" /> : shots.length ? <Wand2 className="w-4 h-4" /> : <ScanEye className="w-4 h-4" />}
+            {processing ? <LabLoader size={16} /> : shots.length ? <Wand2 className="w-4 h-4" /> : <ScanEye className="w-4 h-4" />}
             {processing ? 'Analisando…' : shots.length ? `Analisar ${shots.length} ${shots.length === 1 ? 'tela' : 'telas'}` : 'Capture ao menos uma tela'}
           </button>
           {processing && (

@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -290,7 +291,7 @@ export const QualitativeAnalysis: React.FC<Props> = ({ testId, testName, onBack,
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           title="Pede uma nova leitura para a IA"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> {loading ? 'Analisando…' : 'Reanalisar'}
+          {loading ? <LabLoader size={14} /> : <RefreshCw className="w-3.5 h-3.5" />} {loading ? 'Analisando…' : 'Reanalisar'}
         </button>
       </div>
 

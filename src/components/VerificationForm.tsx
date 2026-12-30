@@ -1,3 +1,4 @@
+import { LabLoader } from './LabLoader';
 import React from 'react';
 import { Globe, Hash, Activity, Search, RefreshCw, Sparkles, ExternalLink } from 'lucide-react';
 import { VerificationRequest } from '../types';
@@ -204,7 +205,7 @@ export function VerificationForm({
           >
             {isLoading ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
+                <LabLoader size={16} className="text-blue-400" />
                 <span>Inspecionando Bundles...</span>
               </>
             ) : (

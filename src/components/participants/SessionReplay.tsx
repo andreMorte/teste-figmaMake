@@ -1,3 +1,4 @@
+import { LabLoader } from '../LabLoader';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Loader2, Pause, Play, Trash2, Video, VideoOff, Clock, CheckCircle2, XCircle, Flag, CircleDashed } from 'lucide-react';
 import type { ParticipantSession, TrackedEvent, UsabilityTest } from '../../types';
@@ -208,7 +209,7 @@ export const SessionReplay: React.FC<Props> = ({ test, sessions, events, partici
   if (!recs)
     return (
       <div className="p-10 rounded-2xl bg-white border border-slate-200 text-sm text-slate-500 flex items-center justify-center gap-2">
-        <Loader2 className="w-4 h-4 animate-spin" /> Carregando gravação…
+        <LabLoader size={16} /> Carregando gravação…
       </div>
     );
   if (!recs.length)
@@ -246,7 +247,7 @@ export const SessionReplay: React.FC<Props> = ({ test, sessions, events, partici
           disabled={!!busy}
           className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
         >
-          {busy === 'download' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Baixar gravação
+          {busy === 'download' ? <LabLoader size={14} /> : <Download className="w-3.5 h-3.5" />} Baixar gravação
         </button>
       </div>
 
@@ -269,7 +270,7 @@ export const SessionReplay: React.FC<Props> = ({ test, sessions, events, partici
         <div ref={stageRef} className="relative overflow-hidden" />
         {status === 'loading' && (
           <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-sm gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Abrindo a gravação…
+            <LabLoader size={16} /> Abrindo a gravação…
           </div>
         )}
         {status === 'empty' && <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-sm">Gravação sem conteúdo.</div>}
