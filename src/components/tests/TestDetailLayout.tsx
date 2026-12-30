@@ -56,7 +56,7 @@ import {
   Pencil
 } from 'lucide-react';
 import { FigmaMakeExportModal } from '../export/FigmaMakeExportModal';
-import { buildMarkers, buildReplayFile, downloadText, fetchRecording, fileSlug, listRecordings, RecordingListItem } from '../../utils/replay';
+import { buildMarkers, buildTaskSegments, buildReplayFile, downloadText, fetchRecording, fileSlug, listRecordings, RecordingListItem } from '../../utils/replay';
 
 interface TestDetailLayoutProps {
   testId: string;
@@ -113,7 +113,7 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
         if (!rec) continue;
         const sess = sessions.find((x) => x.sessionId === rec.sessionId);
         const name = sess ? `${sess.participantNumber ? `#${String(sess.participantNumber).padStart(2, '0')} ` : ''}${sess.participantName}` : rec.sessionId;
-        items.push({ title: name, subtitle: new Date(rec.started).toLocaleString('pt-BR'), started: rec.started, chunks: rec.chunks, markers: buildMarkers(test, sess?.events || [], rec.started, rec.ended) });
+        items.push({ title: name, subtitle: new Date(rec.started).toLocaleString('pt-BR'), started: rec.started, chunks: rec.chunks, markers: buildMarkers(test, sess?.events || [], rec.started, rec.ended), tasks: buildTaskSegments(test, sess?.events || [], rec.started, rec.ended) });
       }
       if (!items.length) return;
       const html = await buildReplayFile(`${test.name} · gravações`, items);
