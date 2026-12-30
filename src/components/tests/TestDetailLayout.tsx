@@ -56,6 +56,7 @@ import {
   Pencil
 } from 'lucide-react';
 import { FigmaMakeExportModal } from '../export/FigmaMakeExportModal';
+import { buildMarkers, buildReplayFile, downloadText, fetchRecording, fileSlug, listRecordings, RecordingListItem } from '../../utils/replay';
 
 interface TestDetailLayoutProps {
   testId: string;
@@ -93,6 +94,41 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
 
   // Session Detail Modal
   const [selectedSession, setSelectedSession] = useState<ParticipantSession | null>(null);
+  // gravações das sessões (replay): quais participantes têm, e download de todas num arquivo
+  const [recordings, setRecordings] = useState<{ ttlDays: number; list: RecordingListItem[] }>({ ttlDays: 3, list: [] });
+  const [downloadingAll, setDownloadingAll] = useState('');
+  useEffect(() => {
+    if (activeTab !== 'participants' || !test?.id) return;
+    listRecordings(test.id).then((r) => setRecordings({ ttlDays: r.ttlDays, list: r.recordings || [] })).catch(() => {});
+  }, [activeTab, test?.id, sessions.length]);
+  const recordedIds = new Set(recordings.list.map((r) => r.sessionId));
+  const downloadAllRecordings = async () => {
+    if (!test || !recordings.list.length) return;
+    try {
+      const items: any[] = [];
+      const ordered = [...recordings.list].sort((a, b) => a.started - b.started);
+      for (let i = 0; i < ordered.length; i++) {
+        setDownloadingAll(`${i + 1}/${ordered.length}`);
+        const rec = await fetchRecording(ordered[i].sessionId);
+        if (!rec) continue;
+        const sess = sessions.find((x) => x.sessionId === rec.sessionId);
+        const name = sess ? `${sess.participantNumber ? `#${String(sess.participantNumber).padStart(2, '0')} ` : ''}${sess.participantName}` : rec.sessionId;
+        items.push({ title: name, subtitle: new Date(rec.started).toLocaleString('pt-BR'), started: rec.started, chunks: rec.chunks, markers: buildMarkers(test, sess?.events || [], rec.started, rec.ended) });
+      }
+      if (!items.length) return;
+      const html = await buildReplayFile(`${test.name} · gravações`, items);
+      downloadText(`gravacoes-${fileSlug(test.name)}-${new Date().toISOString().slice(0, 10)}.html`, html);
+    } finally {
+      setDownloadingAll('');
+    }
+  };
+  const openRecording = (sess: ParticipantSession) => {
+    try {
+      sessionStorage.setItem('uxlab_participant_tab', 'gravacao');
+    } catch {}
+    if (onOpenParticipant) onOpenParticipant(sess.participantId || sess.sessionId);
+    else setSelectedSession(sess);
+  };
 
   // AI Analysis trigger state
   const [aiRunning, setAiRunning] = useState(false);
@@ -661,12 +697,22 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-bold text-slate-900 tracking-tight">
-                Sessões Registradas & Event Tracking
+                Participantes e gravações
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Clique em um participante para abrir o Session Replay Prep e inspecionar a timeline de eventos.
+                Clique em um participante para ver a jornada, as respostas e a gravação da tela. As gravações ficam guardadas por {recordings.ttlDays} dias.
               </p>
             </div>
+            {recordings.list.length > 0 && (
+              <button
+                type="button"
+                onClick={downloadAllRecordings}
+                disabled={!!downloadingAll}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                {downloadingAll ? `Preparando ${downloadingAll}…` : `Baixar todas as gravações (${recordings.list.length})`}
+              </button>
+            )}
           </div>
 
           {/* Participant Table */}
@@ -734,12 +780,20 @@ export const TestDetailLayout: React.FC<TestDetailLayoutProps> = ({
                     <td className="py-3.5 text-amber-600 font-bold">{sess.returnCount}</td>
                     <td className="py-3.5 text-amber-600 font-bold">{sess.susScore ?? '—'}</td>
                     <td className="py-3.5 text-right">
-                      <button
-                        type="button"
-                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-xs font-semibold transition-colors"
-                      >
-                        Ver Replay
-                      </button>
+                      {recordedIds.has(sess.sessionId) ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRecording(sess);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-xs font-semibold transition-colors"
+                        >
+                          Ver gravação
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Sem gravação</span>
+                      )}
                     </td>
                   </tr>
                 ))}

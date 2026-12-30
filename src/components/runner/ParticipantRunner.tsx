@@ -818,6 +818,9 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
   const handleGoToQuestions = async () => {
     if (!session || !test) return;
     setTaskDoneModal(null);
+    // fim das tarefas: o SDK fecha a gravação da tela e envia o último bloco antes de o protótipo sair
+    document.querySelectorAll('iframe').forEach((f) => f.contentWindow?.postMessage({ type: 'UXLAB_STOP_RECORDING' }, '*'));
+    await new Promise((r) => setTimeout(r, 400));
     const hasCustom = test.metricConfig.customQuestions !== false && (test.customQuestions || []).length > 0;
     if (hasCustom || test.metricConfig.nps) {
       setStep('custom_survey');
@@ -1571,6 +1574,11 @@ export const ParticipantRunner: React.FC<ParticipantRunnerProps> = ({
 Quando você chegar ao fim de cada tarefa, o sistema percebe e avança sozinho.</li>
                     <li className="flex gap-2"><span className="w-5 h-5 shrink-0 rounded-full bg-slate-100 text-slate-700 font-bold flex items-center justify-center text-[10px]">3</span>No final, você responde algumas perguntas rápidas.</li>
                   </ol>
+                  {!PREVIEW_MODE && (
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      A sua navegação no protótipo é gravada (tela, movimentos e cliques) para o time analisar a interface. O que você digitar não é gravado.
+                    </p>
+                  )}
                   {slots && slots.limit > 0 && (
                     <div className={`p-3 rounded-xl border ${slots.full ? 'bg-rose-50 border-rose-200' : 'bg-blue-50 border-blue-100'}`}>
                       {slots.full ? (

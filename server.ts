@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import { Pool } from 'pg';
 import { collectQualitative, hashInput, analyzeQualitative, aiEngine, aiStatus, aiText, QualResult } from './qualitative';
 import { registerVisualRoutes } from './visual';
+import { registerRecordingRoutes } from './recordings';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1180,6 +1181,7 @@ app.delete('/api/tests/:id', (req, res) => {
   purge(serverSusResponsesStore, (s) => s.testId === id);
   purge(serverAiAnalysesStore, (s: any) => s.testId === id);
   purge(serverSnapshotsStore, (s) => s.testId === id);
+  recordingStore.deleteForTest(id).catch(() => {});
   return res.json({ success: true });
 });
 
@@ -1205,6 +1207,7 @@ app.post('/api/tests/:id/reset', (req, res) => {
   for (let i = serverSnapshotsStore.length - 1; i >= 0; i--) {
     if (serverSnapshotsStore[i].testId === id && serverSnapshotsStore[i].sessionId !== 'MAPEAMENTO') serverSnapshotsStore.splice(i, 1);
   }
+  recordingStore.deleteForTest(id).catch(() => {});
 
   const test = serverTestsStore.find((t) => t.id === id);
   if (test) {
@@ -2321,6 +2324,7 @@ function screenEvidence(analysis: any, screen: any) {
   }
   return { text: lines.join('\n'), ids, clicks: clicks.slice(0, 800), summary, linked: linked.length > 0 };
 }
+const recordingStore = registerRecordingRoutes(app, { pool, dataDir: DATA_DIR });
 registerVisualRoutes(app, { pool, dataDir: DATA_DIR, evidence: screenEvidence, linkable: linkableTests, testExists: (id: string) => serverTestsStore.some((t) => t.id === id) });
 
 // =========================================================================
@@ -2547,7 +2551,7 @@ async function serveProtoPage(req: express.Request, res: express.Response, rawUr
     const headInjection = `
       ${protoRuntimePatch(targetOrigin)}
       <script>try{history.replaceState(history.state,'',${routePath});}catch(e){}</script>
-      <script src="/sdk/html2canvas.min.js"></script>
+      <script src="/sdk/html2canvas.min.js"></script>${mode === 'run' ? '\n      <script src="/sdk/rrweb-record.min.js"></script>' : ''}
       <script src="/sdk/uxlab-runtime-sdk.js" data-nested="${nested ? '1' : ''}" data-mode="${mode}" data-test-id="${testId}" data-tracking-id="${trackingId}" data-session-id="${sessionId}" data-participant-id="${participantId}"></script>
     `;
 

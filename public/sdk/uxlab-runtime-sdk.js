@@ -55,7 +55,7 @@
       console.log('[UXLab SDK] init', config);
     }
   };
-  window.UXLab.version = '3.9.0';
+  window.UXLab.version = '4.0.0';
   window.UXLab.getCurrentScreen = function () {
     return currentScene;
   };
@@ -519,6 +519,96 @@
       (window.__uxlabNativeFetch || fetch)('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(function () {});
     } catch (e) {}
   }
+  // ---------------------------------------------------------------------------
+  // Gravação da sessão (replay). Só no modo "run", com sessão de participante.
+  // O que a pessoa digita fica mascarado. Os eventos são comprimidos (gzip) aqui,
+  // no navegador do participante, e enviados em blocos pequenos a cada poucos segundos.
+  // ---------------------------------------------------------------------------
+  var rec = { stop: null, sid: '', buf: [], timer: null, n: 0, sending: false };
+  function recOrigin() {
+    return window.__uxlabProtoOrigin || '';
+  }
+  function b64(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(out);
+  }
+  function gzipText(text) {
+    var stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Response(stream).arrayBuffer();
+  }
+  function flushRecording(final) {
+    if (!rec.buf.length || !rec.sid) return;
+    var events = rec.buf;
+    rec.buf = [];
+    var sid = rec.sid;
+    var json = JSON.stringify(events);
+    // o protótipo roda pela origem do UX Test Lab: no replay, imagens e estilos vêm do site original
+    var o = recOrigin();
+    if (o) json = json.split(location.origin + '/').join(o + '/');
+    var meta = { testId: testId, seq: events[0].timestamp + '-' + (rec.n++) + '-' + Math.random().toString(36).slice(2, 6), started: events[0].timestamp, ended: events[events.length - 1].timestamp, events: events.length, rawSize: json.length, origin: o };
+    gzipText(json)
+      .then(function (gz) {
+        meta.data = b64(gz);
+        var body = JSON.stringify(meta);
+        return (window.__uxlabNativeFetch || fetch)('/api/recordings/' + encodeURIComponent(sid) + '/chunks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: body,
+          keepalive: !!final && body.length < 60000
+        });
+      })
+      .catch(function (e) {
+        reportDiagnostic('recording_send_failed', { message: String(e && e.message) });
+      });
+  }
+  function stopRecording() {
+    if (rec.stop) {
+      try { rec.stop(); } catch (e) {}
+    }
+    rec.stop = null;
+    if (rec.timer) clearInterval(rec.timer);
+    rec.timer = null;
+    flushRecording(true);
+  }
+  function startRecording() {
+    if (mode !== 'run' || !sessionId) return;
+    if (rec.stop && rec.sid === sessionId) return;
+    if (rec.stop) stopRecording();
+    var R = window.rrwebRecord;
+    if (!R || !R.record || !window.CompressionStream) {
+      reportDiagnostic('recording_unavailable', { rrweb: !!R, compression: !!window.CompressionStream });
+      return;
+    }
+    rec.sid = sessionId;
+    try {
+      rec.stop = R.record({
+        emit: function (e) {
+          rec.buf.push(e);
+          if (rec.buf.length >= 600) flushRecording();
+        },
+        maskAllInputs: true,
+        maskInputOptions: { password: true },
+        sampling: { mousemove: 50, mouseInteraction: true, scroll: 150, media: 800, input: 'last' },
+        inlineStylesheet: true,
+        recordCanvas: false,
+        collectFonts: false,
+        slimDOMOptions: 'all',
+        blockClass: 'uxlab-no-record'
+      });
+      rec.timer = setInterval(function () { flushRecording(); }, 5000);
+      sendToParent({ type: 'UXLAB_RECORDING', status: 'on', sessionId: sessionId });
+    } catch (e) {
+      rec.stop = null;
+      reportDiagnostic('recording_error', { message: String(e && e.message) });
+    }
+  }
+  window.addEventListener('pagehide', function () { flushRecording(true); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushRecording(true);
+  });
+
   function docSize() {
     var de = document.documentElement;
     var b = document.body;
@@ -1030,10 +1120,12 @@
       }
       sendToParent({ type: 'UXLAB_SCREEN_CONTEXT', requestId: d.requestId, context: ctx });
     }
+    if (d.type === 'UXLAB_STOP_RECORDING') stopRecording();
     if (d.type === 'UXLAB_SET_SESSION' && d.sessionId) {
       sessionId = String(d.sessionId);
       if (d.participantId) participantId = String(d.participantId);
       saveCfg();
+      startRecording();
       // nova sessão: captura de novo os cenários para este participante
       capturedScreens = {};
       if (currentScene) setTimeout(function () { captureViewport(currentScene); }, 300);
@@ -1069,4 +1161,6 @@
 
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start);
+  // página nova do mesmo participante (site com várias páginas): continua gravando
+  if (sessionId) setTimeout(startRecording, 0);
 })();
