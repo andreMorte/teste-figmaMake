@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isFromFrame } from '../../utils/frames';
 import { ExpectedPathStep, MappedScreen, TestTask } from '../../types';
 import { canInstrumentPrototype, getInstrumentedPrototypeUrl } from '../../utils/figmaUtils';
 import {
@@ -139,7 +140,7 @@ export const ScreenMapper: React.FC<ScreenMapperProps> = ({
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
+      if (iframeRef.current && !isFromFrame(event.source, iframeRef.current.contentWindow)) return;
       const data = event.data;
       if (!data || typeof data !== 'object') return;
 

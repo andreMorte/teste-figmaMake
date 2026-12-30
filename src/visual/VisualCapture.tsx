@@ -1,4 +1,5 @@
 import { PrototypeLinkCheck } from '../components/PrototypeLinkCheck';
+import { isFromFrame } from '../utils/frames';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, Check, Loader2, Monitor, RefreshCw, ScanEye, Smartphone, Trash2, Wand2, AlertTriangle, Info } from 'lucide-react';
 import { canInstrumentPrototype, getInstrumentedPrototypeUrl } from '../utils/figmaUtils';
@@ -238,7 +239,7 @@ const CaptureStudio: React.FC<{
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
-      if (ev.source !== frameRef.current?.contentWindow) return;
+      if (!isFromFrame(ev.source, frameRef.current?.contentWindow)) return;
       const d = ev.data;
       if (!d || typeof d !== 'object') return;
       if (d.type === 'UXLAB_SDK_CONNECTED') setConnected(true);
